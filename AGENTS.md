@@ -50,4 +50,4 @@ A change that adds or changes a feature also changes, in the same commit:
 
 - A drafting child on its own branch cannot run zen check (goal.md names feat/zen-setup); the lead runs it after the merge.
 - Decisions about shipped behaviour (D11/D12) must be read from the code and the plan's later rounds, not from the agent's earlier recommendation: the review caught D12 recorded as an open proposal although the code already falls back.
-- Moving docs (docs/adr, CONTEXT.md) breaks relative links in files nobody named (docs/architecture-fork.md); a grep for the old path is the check.
+- Moving the ADR folder and the glossary file breaks relative links in files nobody named (docs/architecture-fork.md); a grep for the old path is the check.
