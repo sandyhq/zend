@@ -49,9 +49,9 @@ This repo's actual home for each layer of the zen layout. Plans (proposal, desig
 | How agents work, lessons | [AGENTS.md](../AGENTS.md) (Lessons at its end); [CONTRIBUTORS.md](../CONTRIBUTORS.md) for outside contributors | existing |
 | Part designs (genome) | [architecture-fork.md](architecture-fork.md), [pi.md](pi.md), [mcp.md](mcp.md), [visuals.md](visuals.md), [apps/zgx/docs/](../apps/zgx/docs/), [design/](design/) (upstream's notes on cloud and relay); a per-part `docs/design/<part>.md` is written when a goal needs it | existing, not yet per part |
 | Contract | none under `docs/api/`. Contracts today: [mcp.md](mcp.md) (tools), [apps/zgx/docs/plugins.md](../apps/zgx/docs/plugins.md) (plugin SDK), [visuals.md](visuals.md) (visual scripts), `crates/harness/src/pi/PROTOCOL.md` | missing as a folder |
-| Domain | [domain/glossary.md](domain/glossary.md) (today only the theme vocabulary) | moved from `CONTEXT.md` |
+| Domain | [domain/glossary.md](domain/glossary.md) (today only the theme vocabulary) | moved from the repo root |
 | Resources | [resources/README.md](resources/README.md) | new |
-| Decisions | [decisions/README.md](decisions/README.md): log (D1 and on) with the ADRs beside it; RFCs: none (`docs/rfcs/` missing) | moved from `docs/adr/` |
+| Decisions | [decisions/README.md](decisions/README.md): log (D1 and on) with the ADRs beside it; RFCs: none (`docs/rfcs/` missing) | moved from the ADR folder |
 | Lineage | `docs/lineage/`, written by `zen lineage` at the first close (no `lineage/` in this repo) | none yet |
 | Memory, long | Lessons in [AGENTS.md](../AGENTS.md) | new section |
 | Features and roadmap | [features.md](features.md), [roadmap.md](roadmap.md), [fork.md](fork.md) (branches, upstream), [CHANGELOG.md](../CHANGELOG.md) | existing |
