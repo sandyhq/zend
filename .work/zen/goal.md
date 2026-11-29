@@ -20,7 +20,7 @@ Follows: none · Why now: owner asked to set up zen in the home repo and the rep
 - [x] 1. Branch, zen start, goal.md — doer: self
 - [ ] 2. git mv docs/adr and CONTEXT.md, fix links; draft the docs from the owner's answers, the survey and the repo; inferred statements marked — doer: child
 - [x] 3. Review round (other model family), reports/review.md — doer: child
-- [ ] 4. Gate 1: parts, goal, Frame shown to the owner — doer: self
+- [x] 4. Gate 1: parts, goal, Frame shown to the owner — doer: self
 
 ## Lessons
 
@@ -34,4 +34,4 @@ Follows: none · Why now: owner asked to set up zen in the home repo and the rep
 
 ## Where it stands
 
-Review round done and fixed, Lessons written. Next: Gate 1 (owner: parts, goal, Frame).
+Gate 1 accepted by the owner 2026-11-29 (parts, goal, Frame: yes, all three). Closing: feedback asked.

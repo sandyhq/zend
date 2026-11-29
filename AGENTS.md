@@ -47,4 +47,7 @@ A change that adds or changes a feature also changes, in the same commit:
 - A decision that will still matter in a year: an ADR in `docs/decisions/` and a row in its [log](docs/decisions/README.md). A new word: [docs/domain/glossary.md](docs/domain/glossary.md).
 
 ## Lessons
-None yet. A lesson from finished work goes here, one line each, with what to do differently.
+
+- A drafting child on its own branch cannot run zen check (goal.md names feat/zen-setup); the lead runs it after the merge.
+- Decisions about shipped behaviour (D11/D12) must be read from the code and the plan's later rounds, not from the agent's earlier recommendation: the review caught D12 recorded as an open proposal although the code already falls back.
+- Moving docs (docs/adr, CONTEXT.md) breaks relative links in files nobody named (docs/architecture-fork.md); a grep for the old path is the check.
