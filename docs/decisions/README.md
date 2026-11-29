@@ -16,10 +16,10 @@ Size: easy to reverse and local, a log row; expensive to change or affecting oth
 | D8 | not recorded | The owner uses subscription logins; API keys stay possible (per server, [features.md](../features.md) step 4d-3, `zend peer key set`) | owner, 2026-11-29 |
 | D9 | not recorded | The AI server is reached by the peer link, not by the edge relay | log line; [features.md](../features.md), "Paired servers (peer link)" |
 | D10 | not recorded | A full grant is everything the client can do, minus the Never list | log line; [features.md](../features.md), "Grants by area (step 6)" and "`full` means full (6g)"; code `crates/rpc/src/peer_scope.rs` |
-| D11 | not recorded | Pi forks natively; every other harness gets the history prompt | log line; [features.md](../features.md), "Native Pi fork"; plan `pi-native-fork` in zend-home-repo `plans/` |
-| D12 | not recorded | **Proposed, not decided:** a sandboxed chat's state folder is not a fork source | log line; the agent's recommendation, the owner has not answered (inferred) |
+| D11 | not recorded | A Pi fork starts on a copy of the source's Pi session when it can; in every other case, and on every other harness, it gets the copied history in front of the prompt | log line; [features.md](../features.md), "Native Pi fork"; plan `pi-native-fork` in zend-home-repo `plans/` |
+| D12 | not recorded | Shipped: a fork's source is read only from the session files the host's own Pi keeps (`Store::locate`), so a fork of a sandboxed chat's session falls back to the copied history | log line; `crates/harness/src/pi/mod.rs` (`native_fork`), plan `pi-native-fork`, review round 2 |
 
 ## Open
 
-- D12 waits for the owner. When decided, add a new row that says so; don't edit D12.
-- D9 and the docs disagree in part: [features.md](../features.md) still describes the relay (edge) for the QR-code phone link, and `edge/` is still in the tree.
+- Policy question, not yet decided by the owner: should a sandboxed chat's state folder become a fork source? D12 records only today's behaviour (no). When decided, add a new row; don't edit D11 or D12.
+- D9 and the docs disagree in part: [features.md](../features.md) still describes the relay (edge) for the QR-code phone link, and `edge/` is still in the tree (the QR-code phone link uses it; legacy path for the owner).

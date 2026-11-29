@@ -14,13 +14,13 @@ A controller for coding agents built for one owner first (inferred): agent chats
 
 (All three inferred, from the owner's earlier decisions as passed on to the setup agent.)
 
-- A Cloud or edge relay. The edge is removed from the owner's setup; the code in `edge/` is upstream's.
+- A Cloud or edge relay. The owner's deployment doesn't use it ([D9](decisions/README.md)). `edge/` is not deleted: it stays in the tree with two fork commits (`cbae7d75`, `19527cf4`), and the QR-code phone link still goes through it (legacy path).
 - Netcup or k3s hosting.
 - Sending changes upstream. The fork takes upstream changes only when the owner says so ([fork.md](fork.md), "Taking upstream changes").
 
 ## Frame
 
-Rules that must hold, in the owner's words. Each cites where it is written.
+Rules that must hold. They are repo conventions, each citing where it is written, not decision-log rows; they wait for the owner's confirmation at Gate 1.
 
 - never stop the installed Zend from its own chat (AGENTS.md, "Never")
 - no window on screen in tests (AGENTS.md, "Never"; [test-instance](reference/test-instance.md))

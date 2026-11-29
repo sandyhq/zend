@@ -1,6 +1,6 @@
 # Roadmap
 
-State of the work in this fork. The plans themselves (proposal, design, tasks, reports with check output) live outside this repo, in the owner's home repo under `plans/<id>/`; the id is given with each entry. Keep this file to one line per item and move items between sections as they change.
+State of the work in this fork. The plans themselves (proposal, design, tasks, reports with check output) live outside this repo, in the owner's home repo under `plans/<id>/` (one exception: `plans/ideas-intents/` is in this repo); the id is given with each entry. Keep this file to one line per item and move items between sections as they change.
 
 Updated: 2026-11-15
 
