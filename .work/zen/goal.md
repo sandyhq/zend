@@ -19,12 +19,14 @@ Follows: none · Why now: owner asked to set up zen in the home repo and the rep
 
 - [x] 1. Branch, zen start, goal.md — doer: self
 - [ ] 2. git mv docs/adr and CONTEXT.md, fix links; draft the docs from the owner's answers, the survey and the repo; inferred statements marked — doer: child
-- [ ] 3. Review round (other model family), reports/review.md — doer: child
+- [x] 3. Review round (other model family), reports/review.md — doer: child
 - [ ] 4. Gate 1: parts, goal, Frame shown to the owner — doer: self
 
 ## Lessons
 
-<!-- what this generation learned, written while fresh, or none: <reason>; zen.sh check fails while this holds only a comment -->
+- A drafting child on its own branch cannot run zen check (goal.md names feat/zen-setup); the lead runs it after the merge.
+- Decisions about shipped behaviour (D11/D12) must be read from the code and the plan's later rounds, not from the agent's earlier recommendation: the review caught D12 recorded as an open proposal although the code already falls back.
+- Moving docs (docs/adr, CONTEXT.md) breaks relative links in files nobody named (docs/architecture-fork.md); a grep for the old path is the check.
 
 ## Feedback
 
@@ -32,4 +34,4 @@ Follows: none · Why now: owner asked to set up zen in the home repo and the rep
 
 ## Where it stands
 
-Step 2 merged (59721575). Next: review round, Gate 1.
+Review round done and fixed, Lessons written. Next: Gate 1 (owner: parts, goal, Frame).
