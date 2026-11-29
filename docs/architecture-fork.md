@@ -41,13 +41,13 @@ What the fork added there:
 | Preview in the window | `plugins/window_preview.rs` | `plugins/plugin_preview.rs`, `plugins/host_bar.rs` |
 | Instructions | `plugins/instructions.rs`, `plugins/agents.rs` | Settings page of the plugin |
 
-Decisions: [adr/0003](adr/0003-plugin-logs-live-in-the-engine.md), [adr/0004](adr/0004-plugin-preview-is-a-second-zend.md).
+Decisions: [decisions/0003](decisions/0003-plugin-logs-live-in-the-engine.md), [decisions/0004](decisions/0004-plugin-preview-is-a-second-zend.md).
 
 ## Plugin instructions
-Entries are kept by the engine per plugin (`plugin-instructions.json` in the data folder). At the start of each turn the harness adapter gives the agent each allowed plugin's section. Only the Pi adapter does this today. Decision: [adr/0005](adr/0005-plugin-instructions-go-into-the-system-prompt.md).
+Entries are kept by the engine per plugin (`plugin-instructions.json` in the data folder). At the start of each turn the harness adapter gives the agent each allowed plugin's section. Only the Pi adapter does this today. Decision: [decisions/0005](decisions/0005-plugin-instructions-go-into-the-system-prompt.md).
 
 ## Visuals
-`show_visual` sends a Luau script to the engine (`PublishVisual`). The engine runs it once to check it (`crates/visual`, `zend_visual::check`), stores it beside the chat's uploads and folds a `visual` part into the live turn; the doc carries only path and title. The window runs the script again to render it (`apps/zgx/src/visuals.rs`, `apps/zgx/ui/ds/visual.luau`; `crates/ui/src/visuals.rs` for the gpui interface), with scenes and shaders on the GPU (`crates/visual-gpu`). Reference: [visuals.md](visuals.md). Planned change: [adr/0006](adr/0006-visual-entries-are-kept-by-zend.md).
+`show_visual` sends a Luau script to the engine (`PublishVisual`). The engine runs it once to check it (`crates/visual`, `zend_visual::check`), stores it beside the chat's uploads and folds a `visual` part into the live turn; the doc carries only path and title. The window runs the script again to render it (`apps/zgx/src/visuals.rs`, `apps/zgx/ui/ds/visual.luau`; `crates/ui/src/visuals.rs` for the gpui interface), with scenes and shaders on the GPU (`crates/visual-gpu`). Reference: [visuals.md](visuals.md). Planned change: [decisions/0006](decisions/0006-visual-entries-are-kept-by-zend.md).
 
 ## Not covered here
 Sync, the edge workers, mobile apps, voice, terminals and previews are upstream's and described in ARCHITECTURE.md and the other files under `docs/`. Which of the two interfaces (`crates/ui`, `apps/zgx`) upstream ships where was not checked.

@@ -3,7 +3,7 @@
 For agents and people changing code here. Short on purpose; each line points at the file that holds the detail.
 
 ## What this is
-The sandyhq fork of Zend: a controller for coding agents. A Rust engine (`crates/engine`) runs the agents; a window (`apps/zgx`, Luau interface under `apps/zgx/ui`) shows them; an MCP server (`crates/mcp`) lets agents drive Zend. What the fork adds: [docs/features.md](docs/features.md). How the parts fit: [docs/architecture-fork.md](docs/architecture-fork.md). Branches and upstream: [docs/fork.md](docs/fork.md). Words: [CONTEXT.md](CONTEXT.md).
+The sandyhq fork of Zend: a controller for coding agents. A Rust engine (`crates/engine`) runs the agents; a window (`apps/zgx`, Luau interface under `apps/zgx/ui`) shows them; an MCP server (`crates/mcp`) lets agents drive Zend. What the fork adds: [docs/features.md](docs/features.md). How the parts fit: [docs/architecture-fork.md](docs/architecture-fork.md). Branches and upstream: [docs/fork.md](docs/fork.md). Words: [docs/domain/glossary.md](docs/domain/glossary.md). Vision and rules that must hold: [docs/vision.md](docs/vision.md). Map of the parts and of every doc: [docs/README.md](docs/README.md).
 
 ## Where things are
 | You change | Look in |
@@ -44,4 +44,7 @@ A change that adds or changes a feature also changes, in the same commit:
 - [CHANGELOG.md](CHANGELOG.md): one line.
 - [docs/features.md](docs/features.md) if it is something new a person or agent can use; [docs/roadmap.md](docs/roadmap.md) when an item moves.
 - The guide that tells how to use it: `apps/zgx/docs/plugins.md` (plugin authors), `docs/mcp.md` (tools), `docs/visuals.md` (visual scripts), `docs/using-plugins.md` and `docs/working-with-agents.md` (people).
-- A decision that will still matter in a year: an ADR in `docs/adr/`. A new word: [CONTEXT.md](CONTEXT.md).
+- A decision that will still matter in a year: an ADR in `docs/decisions/` and a row in its [log](docs/decisions/README.md). A new word: [docs/domain/glossary.md](docs/domain/glossary.md).
+
+## Lessons
+None yet. A lesson from finished work goes here, one line each, with what to do differently.

@@ -11,7 +11,7 @@ multi-device app working across versions.
 - Keep a pull request to one concern. A bug fix, a refactor, and a new feature
   are three PRs.
 - Read [ARCHITECTURE.md](ARCHITECTURE.md) for the crate map and data model, and
-  [CONTEXT.md](CONTEXT.md) for domain vocabulary. `docs/` holds design notes for
+  [docs/domain/glossary.md](docs/domain/glossary.md) for domain vocabulary. `docs/` holds design notes for
   most subsystems (sync, previews, performance, themes); check there before
   redesigning something.
 
