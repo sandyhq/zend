@@ -13,7 +13,7 @@ Size: easy to reverse and local, a log row; expensive to change or affecting oth
 | D5 | 2026-11-15 | Plugin instructions go into the agent's system prompt | ADR [0005](0005-plugin-instructions-go-into-the-system-prompt.md) |
 | D6 | 2026-11-15 | What a person enters in a visual is kept by Zend, not by the script | ADR [0006](0006-visual-entries-are-kept-by-zend.md) |
 | D7 | 2026-11-17 | A Stop names the sends it stops | ADR [0007](0007-a-stop-names-what-it-stops.md) |
-| D8 | not recorded | Subscriptions only, no API keys | log line, taken but not written down before; the code and [features.md](../features.md) still have API keys per server (see Open) |
+| D8 | not recorded | The owner uses subscription logins; API keys stay possible (per server, [features.md](../features.md) step 4d-3, `zend peer key set`) | owner, 2026-11-29 |
 | D9 | not recorded | The AI server is reached by the peer link, not by the edge relay | log line; [features.md](../features.md), "Paired servers (peer link)" |
 | D10 | not recorded | A full grant is everything the client can do, minus the Never list | log line; [features.md](../features.md), "Grants by area (step 6)" and "`full` means full (6g)"; code `crates/rpc/src/peer_scope.rs` |
 | D11 | not recorded | Pi forks natively; every other harness gets the history prompt | log line; [features.md](../features.md), "Native Pi fork"; plan `pi-native-fork` in zend-home-repo `plans/` |
@@ -22,5 +22,4 @@ Size: easy to reverse and local, a log row; expensive to change or affecting oth
 ## Open
 
 - D12 waits for the owner. When decided, add a new row that says so; don't edit D12.
-- D8 and the code disagree: [features.md](../features.md) documents "API keys per server (step 4d-3)" (`zend peer key set`) next to the subscription login. The owner may want a row that supersedes the key path, or a note that it stays as a fallback.
 - D9 and the docs disagree in part: [features.md](../features.md) still describes the relay (edge) for the QR-code phone link, and `edge/` is still in the tree.
