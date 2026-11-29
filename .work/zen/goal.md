@@ -17,7 +17,7 @@ Follows: none · Why now: owner asked to set up zen in the home repo and the rep
 
 ## Plan
 
-- [ ] 1. Branch, zen start, goal.md — doer: self
+- [x] 1. Branch, zen start, goal.md — doer: self
 - [ ] 2. git mv docs/adr and CONTEXT.md, fix links; draft the docs from the owner's answers, the survey and the repo; inferred statements marked — doer: child
 - [ ] 3. Review round (other model family), reports/review.md — doer: child
 - [ ] 4. Gate 1: parts, goal, Frame shown to the owner — doer: self
@@ -32,4 +32,4 @@ Follows: none · Why now: owner asked to set up zen in the home repo and the rep
 
 ## Where it stands
 
-Plan commit done; drafting next.
+Step 2 merged (59721575). Next: review round, Gate 1.
