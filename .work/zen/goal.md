@@ -30,7 +30,7 @@ Follows: none · Why now: owner asked to set up zen in the home repo and the rep
 
 ## Feedback
 
-<!-- filled at close with the owner's words: how it went, what to change; zen.sh lineage fails while this holds only a comment -->
+"seems good to me i think." (owner, 2026-11-29)
 
 ## Where it stands
 
