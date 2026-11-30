@@ -262,7 +262,8 @@ fn dictation_stops_when_the_microphone_is_released_outside_it() {
     assert!(a.wait_until(|_| ops(&heard, "start") == 1));
     assert_eq!(heard.borrow().iter().find(|o| o["op"] == "start").unwrap()["target"], "main");
     // Held past a tap (a tap locks).
-    a.skip_frames(30);
+    std::thread::sleep(std::time::Duration::from_millis(350));
+    a.frames(2);
     a.ui.dispatch(zgx::input::InputEvent::PointerMove { x: 500., y: 50. });
     a.ui.dispatch(zgx::input::InputEvent::PointerUp { x: 500., y: 50., button: zgx::input::PointerButton::Primary });
     assert!(a.wait_until(|_| ops(&heard, "cancel") + ops(&heard, "stop") >= 1), "release outside stops capture");
@@ -592,7 +593,7 @@ fn dictation_a_long_recording_warns_at_25_minutes_and_stops_at_30() {
         toasted |= a.tree().contains("5 minutes of dictation left");
         state(a, "dictation_ended") == "limit" && state(a, "dictation_phase") != "listening"
     });
-    assert!(ended, "phase {} seconds {}", state(&a, "dictation_phase"), state(&a, "dictation_seconds"));
+    assert!(ended, "phases{} seconds {}", state(&a, "dictation_log"), state(&a, "dictation_seconds"));
     // (The microphone is faster than the poll: seen a little later.)
     let warned: f64 = warned_at.expect("a warning").parse().unwrap();
     assert!(warned >= 1500.0 && warned < 1800.0, "warned at {warned} s");
@@ -615,13 +616,18 @@ fn dictation_a_long_recording_warns_at_25_minutes_and_stops_at_30() {
 #[test]
 fn dictation_a_locked_recording_ended_is_offered_again_and_discard_deletes_its_journal() {
     let dir = tempfile::tempdir().unwrap();
-    let (mut a, me) = real(dir.path());
+    let (mut a, me) = real_with(dir.path(), false);
     tap(&mut a);
-    assert!(drive(&mut a, &me, 20, |a| state(a, "dictation_seconds").parse::<f64>().unwrap_or(0.) >= 3.0));
+    assert!(
+        drive(&mut a, &me, 20, |a| state(a, "dictation_seconds").parse::<f64>().unwrap_or(0.) >= 3.0),
+        "phases{}",
+        state(&a, "dictation_log")
+    );
     // The x: it ends; what it recorded stays.
     a.click("role:button \"Cancel dictation\"");
-    assert!(drive(&mut a, &me, 5, |a| state(a, "dictation_phase") == "cancelled"));
+    assert!(drive(&mut a, &me, 5, |a| state(a, "dictation_phase") == "cancelled"), "phases{}", state(&a, "dictation_log"));
     assert_eq!(journals(dir.path()), 1);
+    assert!(drive(&mut a, &me, 30, |_| open_journals(dir.path()) == 0), "the cancelled session lets go of its journal");
     a.click("role:textbox \"Message\"");
     tap(&mut a);
     assert!(drive(&mut a, &me, 5, |a| a.tree().contains("An unfinished dictation")), "{}", a.tree());
