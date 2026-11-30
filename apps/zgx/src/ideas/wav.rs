@@ -3,10 +3,10 @@
 //! a header of 44 bytes); reading also takes 32-bit float and several
 //! channels (mixed to mono), for a file made elsewhere (a test's input).
 
-/// `samples` (-1..1, mono) at `rate` Hz as a WAV file's bytes.
-pub fn encode(samples: &[f32], rate: u32) -> Vec<u8> {
-    let data = (samples.len() * 2) as u32;
-    let mut out = Vec::with_capacity(44 + data as usize);
+/// The 44 bytes that open a mono 16-bit PCM WAV of `frames` samples at `rate`.
+pub fn header(frames: u64, rate: u32) -> Vec<u8> {
+    let data = (frames * 2) as u32;
+    let mut out = Vec::with_capacity(44);
     out.extend_from_slice(b"RIFF");
     out.extend_from_slice(&(36 + data).to_le_bytes());
     out.extend_from_slice(b"WAVEfmt ");
@@ -19,6 +19,13 @@ pub fn encode(samples: &[f32], rate: u32) -> Vec<u8> {
     out.extend_from_slice(&16u16.to_le_bytes()); // bits a sample
     out.extend_from_slice(b"data");
     out.extend_from_slice(&data.to_le_bytes());
+    out
+}
+
+/// `samples` (-1..1, mono) at `rate` Hz as a WAV file's bytes.
+pub fn encode(samples: &[f32], rate: u32) -> Vec<u8> {
+    let mut out = header(samples.len() as u64, rate);
+    out.reserve(samples.len() * 2);
     for s in samples {
         let v = (s.clamp(-1.0, 1.0) * i16::MAX as f32).round() as i16;
         out.extend_from_slice(&v.to_le_bytes());

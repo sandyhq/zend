@@ -2,67 +2,64 @@
 //! this device in `<data>/ideas` (src/ideas/store.rs), no project, chat or
 //! engine involved.
 //!
-//! A memo is recorded only between an explicit Record and Stop. Its audio
-//! is written to disk as it was recorded the moment the microphone closes,
-//! and only then transcribed, on a worker of its own, with the same local
-//! model dictation uses (Settings → Voice). Whatever the transcription does
-//! (no model, a failure, the app quitting), the audio stays and plays.
+//! A memo is recorded only between an explicit Record and Stop, through the
+//! voice crate's long session (`zend_voice::long`): the sound goes to a
+//! journal on disk as it is heard (`<ideas>/recordings/<id>`), so a crash or
+//! a kill loses at most the last second, and up to 30 minutes can be recorded
+//! (a warning at 25). Each segment the recording is cut into is transcribed
+//! as soon as it closes (Codex with the Codex login, else the local Parakeet
+//! model, else kept), and the words show on the page while it records.
 //!
-//! Dictation in the composer is untouched: it still keeps no audio
-//! (src/dictation.rs). Only this page writes recordings, and only here.
+//! At Stop the memo's WAV is written from the journal's segments (16 kHz) and
+//! the memo is saved; once every segment has its text the journal is removed
+//! (the memo is the recording; retention never touches Ideas memos). A memo
+//! with segments no engine could transcribe keeps its journal for Try again.
+//! At the next start, a journal left by a crash becomes a memo, and its
+//! transcription goes on (src/ideas/take.rs).
+//!
+//! Dictation in the composer is another thing (src/dictation.rs): this page
+//! writes recordings, and only here.
 //!
 //! The window's scripts call `ideas.call { op, … }` and read the shared
 //! `ideas` (`{ ready, error?, model, items, recording, playing, play_error }`),
 //! and, while recording, the shared `ideas_levels`: the microphone's loudness
 //! as dictation's waveform draws it (src/dictation/meter.rs, ds/voice_wave),
-//! from the samples the recording takes, never a stream of its own.
+//! from what the recording takes, never a stream of its own.
 use serde_json::{Value as Json, json};
 use std::{
     cell::RefCell,
     collections::BTreeSet,
-    path::PathBuf,
+    path::{Path, PathBuf},
     rc::Rc,
     sync::{
         Arc,
-        atomic::{AtomicBool, AtomicU32, Ordering},
+        atomic::{AtomicBool, Ordering},
         mpsc,
     },
     time::Duration,
+};
+use zend_voice::{
+    journal::{self, Journal, Kind, RATE},
+    long::{self, Session},
+    queue::Engines,
+    recorder::{EndReason, lock},
 };
 use zgx_desktop::WindowContext;
 use zgx_script::{ScriptHost, Value};
 
 use crate::plugins::{json_value, value_json};
 
+mod source;
 mod store;
+mod take;
 mod wav;
+pub use source::MakeSource;
+use source::Boxed;
 pub use store::{Idea, Store, Transcript};
+use take::Take;
 
-/// A recording: mono samples and their rate.
-pub type Samples = (Vec<f32>, u32);
-
-/// Where a memo's sound comes from. Runs on a thread of its own: sets
-/// `opened` once it hears, keeps the loudest RMS of what it hears in `level`
-/// (f32 bits, as `zend_voice::Capture` does; the page's waveform takes it),
-/// and returns what it heard once `stop` is set (or it can take no more). The microphone, or for an offscreen test
-/// instance a WAV file played into it in real time (`ZEND_IDEAS_TEST_MIC`).
-pub type Source = Arc<dyn Fn(Option<String>, &AtomicBool, &AtomicBool, &Arc<AtomicU32>) -> Result<Samples, String> + Send + Sync>;
-
-/// Why a memo has no transcript.
-#[derive(Debug, Clone, PartialEq)]
-pub enum Failure {
-    NoModel,
-    Failed(String),
-}
-
-/// Turns a memo's audio into words, on the transcription worker.
-pub trait Transcribe {
-    fn transcribe(&mut self, samples: Vec<f32>, rate: u32) -> Result<String, Failure>;
-    /// Nothing asked for a while: let go of what is loaded.
-    fn idle(&mut self) {}
-}
-/// Makes the transcriber, on the worker (a model is loaded where it runs).
-pub type MakeTranscriber = Box<dyn FnOnce() -> Box<dyn Transcribe> + Send>;
+/// Makes what transcribes a recording's segments (one set a recording).
+pub type MakeEngines = Arc<dyn Fn() -> Engines + Send + Sync>;
 
 /// A memo playing; dropping it stops it.
 pub trait Playing {
@@ -73,37 +70,15 @@ pub type Speaker = Box<dyn Fn(Vec<f32>, u32) -> Result<Box<dyn Playing>, String>
 /// What the service is made of: the real ones in `install`, fakes in tests.
 pub struct Parts {
     pub dir: Option<PathBuf>,
-    pub source: Source,
-    pub transcriber: MakeTranscriber,
+    pub source: MakeSource,
+    pub engines: MakeEngines,
+    /// Limit, warning and the transcription queue's timings.
+    pub long: long::Options,
     pub speaker: Speaker,
     /// Whether the speech model is on this device.
     pub model: Box<dyn Fn() -> bool>,
     /// Asks for the microphone where the system wants that asked (macOS).
     pub authorize: Box<dyn Fn() -> Result<(), String>>,
-}
-
-/// Parakeet v3, as dictation runs it, loaded on first use and let go when idle.
-struct Parakeet {
-    dir: Option<PathBuf>,
-    loaded: Option<zend_voice::Recognizer>,
-}
-impl Transcribe for Parakeet {
-    fn transcribe(&mut self, samples: Vec<f32>, rate: u32) -> Result<String, Failure> {
-        let dir = self.dir.as_ref().ok_or_else(|| Failure::Failed("Zend's data folder isn't known".into()))?;
-        if !zend_voice::installed(dir) {
-            self.loaded = None;
-            return Err(Failure::NoModel);
-        }
-        if self.loaded.is_none() {
-            let model = zend_voice::Recognizer::load(dir).map_err(|e| Failure::Failed(format!("Couldn't load the speech model: {e}")))?;
-            self.loaded = Some(model);
-        }
-        let model = self.loaded.as_mut().expect("loaded above");
-        model.transcribe(samples, rate).map_err(|e| Failure::Failed(e.to_string()))
-    }
-    fn idle(&mut self) {
-        self.loaded = None;
-    }
 }
 
 struct Played(zend_voice::Playback);
@@ -113,71 +88,20 @@ impl Playing for Played {
     }
 }
 
-/// The microphone, until stopped, at most `MAX_SECONDS` (the model's limit).
-fn microphone(device: Option<String>, stop: &AtomicBool, opened: &AtomicBool, level: &Arc<AtomicU32>) -> Result<Samples, String> {
-    // (Left or discarded before it began: the microphone isn't opened at all.)
-    if stop.load(Ordering::Acquire) {
-        return Ok((Vec::new(), 16_000));
-    }
-    // (The level is the capture's own, from the samples it records.)
-    let capture = zend_voice::Capture::start(device.as_deref(), level.clone()).map_err(|e| e.to_string())?;
-    opened.store(true, Ordering::Release);
-    let started = std::time::Instant::now();
-    while !stop.load(Ordering::Acquire) && !capture.ended() && started.elapsed().as_secs() < zend_voice::MAX_SECONDS as u64 {
-        std::thread::sleep(Duration::from_millis(10));
-    }
-    // (The voice crate's words are dictation's: a draft. Here it's a memo.)
-    capture.finish().map_err(|_| "The microphone disconnected while recording".to_string())
-}
-
-/// A WAV file as if it were said into the microphone: as much of it as has
-/// "been said" by the time Stop comes (all of it at its end). Only for an
-/// offscreen test instance with no microphone (`ZEND_IDEAS_TEST_MIC`).
-fn file_source(path: PathBuf) -> Source {
-    Arc::new(move |_device, stop: &AtomicBool, opened: &AtomicBool, level: &Arc<AtomicU32>| {
-        let bytes = std::fs::read(&path).map_err(|e| format!("No microphone available ({}: {e})", path.display()))?;
-        let (samples, rate) = wav::decode(&bytes)?;
-        let max = rate as usize * zend_voice::MAX_SECONDS;
-        opened.store(true, Ordering::Release);
-        let started = std::time::Instant::now();
-        let mut metered = 0;
-        loop {
-            let said = (started.elapsed().as_secs_f64() * rate as f64) as usize;
-            let n = said.min(samples.len()).min(max);
-            if n > metered {
-                level.fetch_max(rms(&samples[metered..n]).to_bits(), Ordering::Relaxed);
-                metered = n;
-            }
-            if stop.load(Ordering::Acquire) || said >= samples.len().min(max) {
-                return Ok((samples[..n].to_vec(), rate));
-            }
-            std::thread::sleep(Duration::from_millis(10));
-        }
-    })
-}
-
-/// The loudness of a stretch of samples, as the voice crate's capture measures it.
-pub(crate) fn rms(samples: &[f32]) -> f32 {
-    if samples.is_empty() {
-        return 0.0;
-    }
-    let r = (samples.iter().map(|s| s * s).sum::<f32>() / samples.len() as f32).sqrt();
-    if r.is_finite() { r } else { 0.0 }
-}
-
 impl Parts {
     fn real() -> Self {
         let data = crate::engine::data_dir();
         let model_dir = data.as_ref().map(|d| d.join("models").join(crate::dictation::MODEL));
         let source = match std::env::var_os("ZEND_IDEAS_TEST_MIC") {
-            Some(path) if !path.is_empty() => file_source(PathBuf::from(path)),
-            _ => Arc::new(microphone) as Source,
+            Some(path) if !path.is_empty() => source::file(PathBuf::from(path)),
+            _ => source::microphone(),
         };
-        let for_worker = model_dir.clone();
+        let for_engines = model_dir.clone().unwrap_or_default();
         Self {
             dir: data.map(|d| d.join("ideas")),
             source,
-            transcriber: Box::new(move || Box::new(Parakeet { dir: for_worker, loaded: None }) as Box<dyn Transcribe>),
+            engines: Arc::new(move || Engines::real(for_engines.clone())),
+            long: long::Options::default(),
             speaker: Box::new(|samples, rate| {
                 zend_voice::Playback::start(samples, rate)
                     .map(|p| Box::new(Played(p)) as Box<dyn Playing>)
@@ -189,64 +113,74 @@ impl Parts {
     }
 }
 
-struct Recorder {
-    stop: Arc<AtomicBool>,
-    opened: Arc<AtomicBool>,
-    /// The loudest RMS heard since the last poll (f32 bits).
-    level: Arc<AtomicU32>,
-    result: mpsc::Receiver<Result<Samples, String>>,
+/// A recording whose microphone is still opening (on a thread of its own).
+struct Opening {
+    /// Set to let it go: nothing is kept.
+    cancel: Arc<AtomicBool>,
+    rx: mpsc::Receiver<Result<Session, String>>,
+    memo: String,
+    created: i64,
+    /// Stop came before it opened: stop it as soon as it has.
+    stopping: bool,
 }
 
-/// The transcription worker: one memo at a time, in the order saved.
-struct Worker {
-    jobs: mpsc::Sender<(String, Samples)>,
-    results: mpsc::Receiver<(String, Result<String, Failure>)>,
+/// What a take's poll leaves of it.
+enum Fate {
+    Keep,
+    /// Drop the session; its journal stays for the next start.
+    Forget,
+    /// Done: drop the session and remove its journal.
+    Remove,
 }
-impl Worker {
-    fn spawn(make: MakeTranscriber) -> Self {
-        let (jobs, inbox) = mpsc::channel::<(String, Samples)>();
-        let (tell, results) = mpsc::channel();
-        std::thread::Builder::new()
-            .name("ideas-transcribe".into())
-            .spawn(move || {
-                let mut transcriber = make();
-                loop {
-                    let (id, (samples, rate)) = match inbox.recv_timeout(Duration::from_secs(60)) {
-                        Ok(job) => job,
-                        Err(mpsc::RecvTimeoutError::Timeout) => {
-                            transcriber.idle();
-                            continue;
-                        }
-                        Err(mpsc::RecvTimeoutError::Disconnected) => break,
-                    };
-                    // A native panic fails this memo, not every later one.
-                    let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| transcriber.transcribe(samples, rate)))
-                        .unwrap_or_else(|_| {
-                            transcriber.idle();
-                            Err(Failure::Failed("Transcription stopped unexpectedly".into()))
-                        });
-                    if tell.send((id, result)).is_err() {
-                        break;
-                    }
-                }
-            })
-            .expect("a thread for transcription");
-        Self { jobs, results }
+
+/// A session thrown away, with the journal it wrote: nothing is kept.
+fn discard(session: Session) {
+    let dir = session.dir().to_owned();
+    drop(session);
+    let _ = std::fs::remove_dir_all(dir);
+}
+
+/// A recording's sound (any rate, mono) as 16 kHz samples: each output
+/// sample is the mean of the input samples it covers.
+fn to_16k(samples: &[f32], rate: u32) -> Vec<i16> {
+    let n = samples.len();
+    let out = n as u64 * u64::from(RATE) / u64::from(rate.max(1));
+    (0..out)
+        .map(|i| {
+            let lo = (i * u64::from(rate) / u64::from(RATE)) as usize;
+            let hi = (((i + 1) * u64::from(rate) / u64::from(RATE)) as usize).clamp(lo + 1, n.max(lo + 1)).min(n);
+            let part = &samples[lo.min(n)..hi];
+            let mean = if part.is_empty() { 0.0 } else { part.iter().sum::<f32>() / part.len() as f32 };
+            (mean.clamp(-1.0, 1.0) * f32::from(i16::MAX)).round() as i16
+        })
+        .collect()
+}
+
+fn end_name(reason: EndReason) -> Option<&'static str> {
+    match reason {
+        EndReason::Limit => Some("limit"),
+        EndReason::DeviceLost => Some("device_lost"),
+        EndReason::Failed => Some("failed"),
+        _ => None,
     }
 }
 
 pub(crate) struct Service {
     store: Result<Store, String>,
-    source: Source,
+    source: MakeSource,
+    engines: MakeEngines,
+    long: long::Options,
     speaker: Speaker,
     model_check: Box<dyn Fn() -> bool>,
     authorize: Box<dyn Fn() -> Result<(), String>>,
-    make: Option<MakeTranscriber>,
-    worker: Option<Worker>,
-    recorder: Option<Recorder>,
+    /// The microphone is opening.
+    opening: Option<Opening>,
+    /// The recording that takes sound now.
+    live: Option<Take>,
+    /// Recordings stopped or recovered: saving, transcribing, or waiting for
+    /// Try again.
+    takes: Vec<Take>,
     recording: Json,
-    started: Option<std::time::Instant>,
-    transcribing: BTreeSet<String>,
     playing: Option<(String, Box<dyn Playing>)>,
     play_error: Option<(String, String)>,
     model: bool,
@@ -267,18 +201,18 @@ impl Service {
         };
         let items = store.as_ref().map(Store::list).unwrap_or_default();
         let model = (parts.model)();
-        Self {
+        let mut me = Self {
             store,
             source: parts.source,
+            engines: parts.engines,
+            long: parts.long,
             speaker: parts.speaker,
             model_check: parts.model,
             authorize: parts.authorize,
-            make: Some(parts.transcriber),
-            worker: None,
-            recorder: None,
+            opening: None,
+            live: None,
+            takes: Vec::new(),
             recording: json!({"phase":"idle"}),
-            started: None,
-            transcribing: BTreeSet::new(),
             playing: None,
             play_error: None,
             model,
@@ -286,6 +220,82 @@ impl Service {
             away: false,
             meter: Default::default(),
             levels_changed: false,
+        };
+        me.recover();
+        me
+    }
+
+    /// Recordings a crash or a kill left: each becomes a memo (its WAV from
+    /// the journal's segments), and what it still lacks is transcribed.
+    fn recover(&mut self) {
+        let Some(root) = self.root() else { return };
+        let found = long::recoverable(&root);
+        let known: BTreeSet<PathBuf> = found.iter().map(|s| s.dir.clone()).collect();
+        for s in found {
+            self.adopt(&s.dir, &s.record.meta, s.record.created_at as i64);
+        }
+        // Journals that finished and are done: a memo has them already (the
+        // journal is only left over), or the app quit before the memo was made.
+        let Ok(entries) = std::fs::read_dir(&root) else { return };
+        for dir in entries.flatten().map(|e| e.path()).filter(|p| p.is_dir() && !known.contains(p)) {
+            if long::is_active(&dir) {
+                continue;
+            }
+            let Ok(journal) = Journal::open(&dir) else { continue };
+            let record = journal.record().clone();
+            drop(journal);
+            let memo = record.meta["memo"].as_str().unwrap_or_default();
+            let kept = self.store.as_ref().ok().and_then(|s| s.get(memo)).is_some_and(|i| i.audio.is_some());
+            if record.segments.is_empty() || (record.finished && kept) {
+                let _ = std::fs::remove_dir_all(&dir);
+            } else if record.finished {
+                self.adopt(&dir, &record.meta, record.created_at as i64);
+            }
+        }
+        self.reload();
+    }
+
+    fn root(&self) -> Option<PathBuf> {
+        self.store.as_ref().ok().map(|s| s.dir().join("recordings"))
+    }
+
+    /// Transcribe what the journal in `dir` still lacks, as a take of the
+    /// memo its meta names; with no memo yet, the memo is made first.
+    fn adopt(&mut self, dir: &Path, meta: &Json, created_at: i64) {
+        let reserved = Store::reserve();
+        let memo = meta["memo"].as_str().filter(|m| store::valid_id(m)).map(str::to_owned);
+        let (memo, created) = match memo {
+            Some(m) => (m, meta["created"].as_i64().unwrap_or(created_at)),
+            None => reserved,
+        };
+        let Ok(session) = Session::resume(dir, (self.engines)(), self.long.queue.clone()) else { return };
+        if meta["memo"].as_str() != Some(memo.as_str()) {
+            let _ = lock(&session.journal()).set_meta(json!({"memo": memo, "created": created}));
+        }
+        let mut take = Take::new(session, memo, created);
+        let has_memo = self.store.as_ref().ok().and_then(|s| s.get(&take.memo)).is_some_and(|i| i.audio.is_some());
+        if has_memo {
+            take.saved = true;
+        } else {
+            self.begin_save(&mut take);
+        }
+        self.takes.push(take);
+    }
+
+    /// Write the memo (its WAV, then its record) from a finished journal, on
+    /// a thread: a recording can be an hour of audio on disk.
+    fn begin_save(&self, take: &mut Take) {
+        let Ok(store) = self.store() else { return };
+        let dir = store.dir().to_owned();
+        let (memo, created, text) = (take.memo.clone(), take.created, take.text());
+        let journal = take.session.journal();
+        let (tx, rx) = mpsc::channel();
+        let spawned = std::thread::Builder::new().name("ideas-save".into()).spawn(move || {
+            let saved = Store::open(dir).and_then(|s| s.add_memo_from(&memo, created, &journal, &text));
+            let _ = tx.send(saved);
+        });
+        if spawned.is_ok() {
+            take.save = Some(rx);
         }
     }
 
@@ -317,8 +327,18 @@ impl Service {
         self.items = self.store.as_ref().map(Store::list).unwrap_or_default();
     }
 
+    /// Nothing opens, records or is about to.
+    #[cfg(test)]
+    fn recorder_idle(&self) -> bool {
+        self.opening.is_none() && self.live.is_none()
+    }
+
+    fn busy(&self, id: &str) -> bool {
+        self.takes.iter().any(|t| t.memo == id && t.busy())
+    }
+
     pub(crate) fn needs_poll(&self) -> bool {
-        self.recorder.is_some() || !self.transcribing.is_empty() || self.playing.is_some()
+        self.opening.is_some() || self.live.is_some() || self.takes.iter().any(Take::busy) || self.playing.is_some()
     }
 
     /// What the page shows.
@@ -327,7 +347,7 @@ impl Service {
             .items
             .iter()
             .map(|i| {
-                let busy = self.transcribing.contains(&i.id);
+                let busy = self.busy(&i.id);
                 // (Pending with nothing working on it: the app quit while it was.)
                 let transcript = match i.transcript {
                     None => Json::Null,
@@ -368,7 +388,10 @@ impl Service {
             self.playing = None;
         }
         self.store()?.delete(id)?;
-        self.transcribing.remove(id);
+        // (Its recording goes with it: nothing keeps transcribing a deleted memo.)
+        let (gone, kept): (Vec<Take>, Vec<Take>) = std::mem::take(&mut self.takes).into_iter().partition(|t| t.memo == id);
+        self.takes = kept;
+        gone.into_iter().for_each(|t| discard(t.session));
         self.reload();
         Ok(())
     }
@@ -379,7 +402,7 @@ impl Service {
         if self.away {
             return Err("Open Ideas & Intents to record a memo".into());
         }
-        if self.recorder.is_some() {
+        if self.opening.is_some() || self.live.is_some() {
             return Err("Already recording".into());
         }
         let failed = |me: &mut Self, error: String| {
@@ -392,41 +415,91 @@ impl Service {
         if let Err(e) = (self.authorize)() {
             return failed(self, e);
         }
+        let Some(root) = self.root() else { return Err("Zend's data folder isn't known".into()) };
         // (Nothing plays over a recording.)
         self.playing = None;
-        let stop = Arc::new(AtomicBool::new(false));
-        let opened = Arc::new(AtomicBool::new(false));
-        let level = Arc::new(AtomicU32::new(0));
-        let (tell, result) = mpsc::sync_channel(1);
-        let (source, s, o, l) = (self.source.clone(), stop.clone(), opened.clone(), level.clone());
+        let (memo, created) = Store::reserve();
+        let meta = json!({"memo": memo, "created": created});
+        let cancel = Arc::new(AtomicBool::new(false));
+        let (tell, rx) = mpsc::sync_channel(1);
+        let (make, engines, options, c) = (self.source.clone(), self.engines.clone(), self.long.clone(), cancel.clone());
         std::thread::Builder::new()
             .name("ideas-record".into())
             .spawn(move || {
-                let heard = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| source(device, &s, &o, &l)))
-                    .unwrap_or_else(|_| Err("The microphone stopped unexpectedly".into()));
-                let _ = tell.send(heard);
+                let started = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+                    let gone = || "Left before it began".to_string();
+                    // (Left or discarded before it began: the microphone isn't opened at all.)
+                    if c.load(Ordering::Acquire) {
+                        return Err(gone());
+                    }
+                    let source = make(device)?;
+                    if c.load(Ordering::Acquire) {
+                        return Err(gone());
+                    }
+                    let session = Session::start_with(&root, Kind::Memo, meta, Boxed(source), engines(), options)
+                        .map_err(|e| format!("{e:#}"))?;
+                    if c.load(Ordering::Acquire) {
+                        discard(session);
+                        return Err(gone());
+                    }
+                    Ok(session)
+                }))
+                .unwrap_or_else(|_| Err("The microphone stopped unexpectedly".into()));
+                let _ = tell.send(started);
             })
             .map_err(|e| e.to_string())?;
-        self.recorder = Some(Recorder { stop, opened, level, result });
-        self.started = None;
+        self.opening = Some(Opening { cancel, rx, memo, created, stopping: false });
         self.clear_levels();
         self.recording = json!({"phase":"starting"});
         Ok(())
     }
 
-    /// Stop: what was heard is saved, then transcribed.
+    /// Stop: what was heard is saved as a memo, and transcription goes on.
     pub(crate) fn record_stop(&mut self) {
-        if let Some(r) = &self.recorder {
-            r.stop.store(true, Ordering::Release);
+        if let Some(o) = &mut self.opening {
+            o.stopping = true;
             self.recording = json!({"phase":"saving"});
             self.clear_levels();
+        } else if self.live.is_some() {
+            self.stop_live();
+        }
+    }
+
+    /// End the recording that takes sound: on return its audio is durable;
+    /// its memo is written on a thread.
+    fn stop_live(&mut self) {
+        let Some(mut take) = self.live.take() else { return };
+        self.clear_levels();
+        match take.session.stop() {
+            Err(e) => {
+                // Its journal keeps what was recorded; the next start recovers it.
+                self.recording = json!({"phase":"failed", "kind":"save", "error": format!("{e:#}")});
+            }
+            Ok(outcome) if outcome.frames < u64::from(RATE) / 10 => {
+                discard(take.session);
+                self.recording = json!({"phase":"failed", "kind":"empty", "error": "Nothing was recorded"});
+            }
+            Ok(outcome) => {
+                self.recording = json!({"phase":"saving"});
+                take.ended = Some(outcome.reason);
+                take.primary = true;
+                self.begin_save(&mut take);
+                if take.save.is_none() {
+                    self.recording = json!({"phase":"failed", "kind":"save", "error": "Couldn't start saving the recording"});
+                } else {
+                    self.takes.push(take);
+                }
+            }
         }
     }
 
     /// Discard: nothing heard is kept.
     pub(crate) fn record_cancel(&mut self) {
-        if let Some(r) = self.recorder.take() {
-            r.stop.store(true, Ordering::Release);
+        if let Some(o) = self.opening.take() {
+            o.cancel.store(true, Ordering::Release);
+        }
+        if let Some(take) = self.live.take() {
+            discard(take.session);
         }
         self.recording = json!({"phase":"idle"});
         self.clear_levels();
@@ -450,25 +523,62 @@ impl Service {
         }
     }
 
-    fn queue(&mut self, id: String, audio: Samples) {
-        if self.worker.is_none() {
-            let Some(make) = self.make.take() else { return };
-            self.worker = Some(Worker::spawn(make));
-        }
-        if let Some(w) = &self.worker {
-            if w.jobs.send((id.clone(), audio)).is_ok() {
-                self.transcribing.insert(id);
-            }
-        }
+    /// Change a memo's record on disk.
+    fn write_memo(&mut self, id: &str, change: impl FnOnce(&mut Idea)) {
+        let Ok(store) = self.store() else { return };
+        // (Deleted meanwhile: nothing to write.)
+        let Some(mut idea) = store.get(id) else { return };
+        change(&mut idea);
+        let _ = store.put(&idea);
+        self.reload();
     }
 
     /// Transcribe a memo again (after the model arrived, or a failure).
     pub(crate) fn transcribe(&mut self, id: &str) -> Result<(), String> {
-        if self.transcribing.contains(id) {
+        if self.busy(id) {
             return Ok(());
         }
-        let audio = self.store()?.audio(id)?;
-        self.queue(id.to_owned(), audio);
+        if let Some(take) = self.takes.iter_mut().find(|t| t.memo == id) {
+            // Its segments are still in the journal: Codex first, again.
+            take.settled = None;
+            take.finalized = false;
+            take.kept.clear();
+            take.login = None;
+            take.session.retry();
+            return Ok(());
+        }
+        self.rebuild(id)
+    }
+
+    /// A memo with no journal (recorded before journals): its WAV, cut into
+    /// segments of at most 28 s, becomes one, and the session transcribes it.
+    fn rebuild(&mut self, id: &str) -> Result<(), String> {
+        let store = self.store()?;
+        let idea = store.get(id).ok_or("This idea is gone")?;
+        let (samples, rate) = store.audio(id)?;
+        let root = self.root().ok_or("Zend's data folder isn't known")?;
+        std::fs::create_dir_all(&root).map_err(|e| e.to_string())?;
+        let pcm = to_16k(&samples, rate);
+        let meta = json!({"memo": id, "created": idea.created});
+        let mut j = Journal::create(&root, &journal::new_id(), Kind::Memo, meta).map_err(|e| format!("{e:#}"))?;
+        let dir = j.dir().to_owned();
+        let built = (|| -> anyhow::Result<()> {
+            for chunk in pcm.chunks(RATE as usize * 28) {
+                j.append(chunk)?;
+                j.cut()?;
+            }
+            j.finish()?;
+            Ok(())
+        })();
+        drop(j);
+        if let Err(e) = built {
+            let _ = std::fs::remove_dir_all(&dir);
+            return Err(format!("{e:#}"));
+        }
+        let session = Session::resume(&dir, (self.engines)(), self.long.queue.clone()).map_err(|e| format!("{e:#}"))?;
+        let mut take = Take::new(session, id.to_owned(), idea.created);
+        take.saved = true;
+        self.takes.push(take);
         Ok(())
     }
 
@@ -498,87 +608,132 @@ impl Service {
     }
 
     pub(crate) fn poll(&mut self) {
-        // The recording.
-        let mut heard = None;
-        if let Some(r) = &self.recorder {
-            if self.recording["phase"] == "starting" && r.opened.load(Ordering::Acquire) {
-                let now = std::time::Instant::now();
-                self.started = Some(now);
-                self.recording = json!({"phase":"recording", "seconds": 0});
-                // (Heard while opening counts toward the first slot.)
-                self.meter.start(now);
-            }
-            if self.recording["phase"] == "recording" {
-                let rms = f32::from_bits(r.level.swap(0, Ordering::Relaxed));
-                if self.meter.record(std::time::Instant::now(), rms) {
-                    self.levels_changed = true;
-                }
-            }
-            if let Some(started) = self.started.filter(|_| self.recording["phase"] == "recording") {
-                self.recording["seconds"] = json!(started.elapsed().as_secs());
-            }
-            match r.result.try_recv() {
-                Ok(result) => heard = Some(result),
-                Err(mpsc::TryRecvError::Disconnected) => heard = Some(Err("The microphone stopped unexpectedly".into())),
-                Err(mpsc::TryRecvError::Empty) => {}
-            }
-        }
-        if let Some(result) = heard {
-            self.recorder = None;
-            self.started = None;
-            self.clear_levels();
-            match result {
-                Err(error) => self.recording = json!({"phase":"failed", "kind":"microphone", "error": error}),
-                Ok((samples, rate)) if samples.len() < rate as usize / 10 => {
-                    self.recording = json!({"phase":"failed", "kind":"empty", "error": "Nothing was recorded"});
-                }
-                Ok((samples, rate)) => match self.store().and_then(|s| s.add_memo(&samples, rate)) {
-                    Err(error) => self.recording = json!({"phase":"failed", "kind":"save", "error": error}),
-                    // Saved: only now is it transcribed.
-                    Ok(idea) => {
-                        self.recording = json!({"phase":"saved", "id": idea.id});
-                        self.model = (self.model_check)();
-                        self.reload();
-                        self.queue(idea.id, (samples, rate));
-                    }
-                },
-            }
-        }
-        // Transcripts.
-        let mut done = Vec::new();
-        if let Some(w) = &self.worker {
-            while let Ok(r) = w.results.try_recv() {
-                done.push(r);
-            }
-        }
-        for (id, result) in done {
-            self.transcribing.remove(&id);
-            let Ok(store) = self.store() else { continue };
-            // (Deleted meanwhile: nothing to write.)
-            let Some(mut idea) = store.get(&id) else { continue };
-            match result {
-                Ok(text) => {
-                    idea.text = text.trim().to_owned();
-                    idea.transcript = Some(Transcript::Done);
-                    idea.error = None;
-                }
-                Err(Failure::NoModel) => {
-                    idea.transcript = Some(Transcript::NoModel);
-                    idea.error = None;
-                }
-                Err(Failure::Failed(e)) => {
-                    idea.transcript = Some(Transcript::Failed);
-                    idea.error = Some(e);
-                }
-            }
-            let _ = store.put(&idea);
-            self.model = (self.model_check)();
-            self.reload();
-        }
+        self.poll_recording();
+        self.poll_takes();
         // Playback.
         if self.playing.as_ref().is_some_and(|(_, p)| p.ended()) {
             self.playing = None;
         }
+    }
+
+    /// The microphone opening, and the recording that takes sound.
+    fn poll_recording(&mut self) {
+        if let Some(o) = &self.opening {
+            let arrived = match o.rx.try_recv() {
+                Ok(result) => Some(result),
+                Err(mpsc::TryRecvError::Disconnected) => Some(Err("The microphone stopped unexpectedly".into())),
+                Err(mpsc::TryRecvError::Empty) => None,
+            };
+            if let Some(result) = arrived {
+                let o = self.opening.take().expect("checked above");
+                match result {
+                    Err(error) => self.recording = json!({"phase":"failed", "kind":"microphone", "error": error}),
+                    Ok(session) => {
+                        let mut take = Take::new(session, o.memo, o.created);
+                        take.primary = true;
+                        self.live = Some(take);
+                        if o.stopping {
+                            self.stop_live();
+                        } else {
+                            let now = std::time::Instant::now();
+                            self.recording = json!({"phase":"recording", "seconds": 0, "limit": self.long.limit.as_secs()});
+                            // (Heard while opening counts toward the first slot.)
+                            self.meter.start(now);
+                        }
+                    }
+                }
+            }
+        }
+        let Some(take) = &mut self.live else { return };
+        take.drain();
+        if self.recording["phase"] == "recording" {
+            let rms = take.session.take_level();
+            if self.meter.record(std::time::Instant::now(), rms) {
+                self.levels_changed = true;
+            }
+            self.recording["seconds"] = json!(take.session.seconds() as u64);
+            self.recording["text"] = json!(take.text());
+            self.recording["warning"] = json!(take.warning.map(|d| d.as_secs()));
+            self.recording["login"] = json!(take.login);
+        }
+        // Ended by itself (the limit, a microphone that went): saved as if stopped.
+        if take.ended.is_some() {
+            self.stop_live();
+        }
+    }
+
+    /// Saving, transcribing, and what finished.
+    fn poll_takes(&mut self) {
+        for mut take in std::mem::take(&mut self.takes) {
+            match self.poll_take(&mut take) {
+                Fate::Keep => self.takes.push(take),
+                Fate::Forget => drop(take),
+                Fate::Remove => {
+                    let dir = take.session.dir().to_owned();
+                    drop(take);
+                    let _ = std::fs::remove_dir_all(dir);
+                }
+            }
+        }
+    }
+
+    fn poll_take(&mut self, take: &mut Take) -> Fate {
+        let mut changed = take.drain();
+        if let Some(rx) = &take.save {
+            let saved = match rx.try_recv() {
+                Ok(saved) => Some(saved),
+                Err(mpsc::TryRecvError::Disconnected) => Some(Err("Saving the recording stopped unexpectedly".into())),
+                Err(mpsc::TryRecvError::Empty) => None,
+            };
+            match saved {
+                None => {}
+                Some(Err(error)) => {
+                    // The journal keeps it; the next start makes the memo.
+                    if take.primary {
+                        self.recording = json!({"phase":"failed", "kind":"save", "error": error});
+                    }
+                    return Fate::Forget;
+                }
+                Some(Ok(_)) => {
+                    take.save = None;
+                    take.saved = true;
+                    changed = true;
+                    if take.primary {
+                        take.primary = false;
+                        self.recording = json!({"phase":"saved", "id": take.memo, "ended": take.ended.and_then(end_name)});
+                    }
+                }
+            }
+        }
+        if !take.saved {
+            return Fate::Keep;
+        }
+        let Some(kept) = take.settled.filter(|_| !take.finalized) else {
+            if changed && !take.finalized {
+                // The words so far, as they come.
+                let text = take.text();
+                self.write_memo(&take.memo, |i| i.text = text);
+            }
+            return Fate::Keep;
+        };
+        // Every segment has its words or is kept: the memo's final record.
+        self.model = (self.model_check)();
+        let (text, model, why) = (take.journal_text(), self.model, take.why());
+        self.write_memo(&take.memo, |idea| {
+            idea.text = text;
+            if kept == 0 {
+                idea.transcript = Some(Transcript::Done);
+                idea.error = None;
+            } else if !model {
+                idea.transcript = Some(Transcript::NoModel);
+                idea.error = None;
+            } else {
+                idea.transcript = Some(Transcript::Failed);
+                idea.error = Some(why);
+            }
+        });
+        take.finalized = true;
+        if kept == 0 { Fate::Remove } else { Fate::Keep }
     }
 }
 

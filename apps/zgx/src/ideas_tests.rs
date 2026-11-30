@@ -1,35 +1,97 @@
 //! Ideas & Intents (src/ideas.rs) with a fake microphone, transcriber and
 //! speaker: a memo's audio is on disk before it is transcribed, a failed or
-//! impossible transcription keeps it, it plays after a restart, and the
-//! page (ui/screens/ideas) is reached from the sidebar of the real shell.
+//! impossible transcription keeps it, it plays after a restart, a memo killed
+//! mid-recording is recovered with its audio, its words grow while it
+//! records, and the page (ui/screens/ideas) is reached from the sidebar of
+//! the real shell.
 use super::*;
 use std::{
     cell::RefCell,
     rc::Rc,
-    sync::{Mutex, mpsc},
+    sync::{
+        Mutex,
+        atomic::{AtomicU32, AtomicUsize},
+        mpsc,
+    },
     time::{Duration, Instant},
+};
+use zend_voice::{
+    codex::CodexError,
+    queue::{self, Remote},
+    recorder::{self, Source as VoiceSource, Status},
 };
 use zgx_script::testing::TestApp;
 
-/// A microphone that hears `samples` (or fails with `error`).
-fn mic(heard: Result<Samples, String>) -> Source {
-    let heard = Mutex::new(Some(heard));
-    Arc::new(move |_device, stop: &AtomicBool, opened: &AtomicBool, _level: &Arc<AtomicU32>| {
-        let heard = heard.lock().unwrap().take().unwrap_or_else(|| Ok((vec![0.2; 16_000], 16_000)));
-        let samples = heard?;
-        opened.store(true, Ordering::Release);
-        while !stop.load(Ordering::Acquire) {
-            std::thread::sleep(Duration::from_millis(2));
+/// A recording: mono samples and their rate.
+type Samples = (Vec<f32>, u32);
+
+/// Sound that arrives all at once, then silence that never ends.
+struct Scripted {
+    samples: Vec<f32>,
+    rate: u32,
+    given: bool,
+}
+impl VoiceSource for Scripted {
+    fn rate(&self) -> u32 {
+        self.rate
+    }
+    fn read(&mut self, out: &mut Vec<f32>) -> Status {
+        if !std::mem::replace(&mut self.given, true) {
+            out.extend_from_slice(&self.samples);
         }
-        Ok(samples)
+        Status::Live
+    }
+}
+
+/// A microphone that hears `samples` (or fails with `error`).
+fn mic(heard: Result<Samples, String>) -> MakeSource {
+    let heard = Mutex::new(Some(heard));
+    Arc::new(move |_device| {
+        let (samples, rate) = heard.lock().unwrap().take().unwrap_or_else(|| Ok((vec![0.2; 16_000], 16_000)))?;
+        Ok(Box::new(Scripted { samples, rate, given: false }) as Box<dyn VoiceSource>)
     })
 }
 
-/// A transcriber that answers each memo only when the test says what.
-struct Gate(mpsc::Receiver<Result<String, Failure>>);
-impl Transcribe for Gate {
-    fn transcribe(&mut self, _samples: Vec<f32>, _rate: u32) -> Result<String, Failure> {
-        self.0.recv().unwrap_or_else(|_| Err(Failure::Failed("test over".into())))
+/// A source whose samples (at 16 kHz) come from `sample(i)`, one a 62.5 µs
+/// of wall time, as far as `allowed` lets it; `heard` counts what it gave.
+struct Timed<F: FnMut(usize) -> f32 + Send> {
+    sample: F,
+    started: Instant,
+    given: usize,
+    allowed: Option<Arc<AtomicUsize>>,
+    heard: Arc<AtomicUsize>,
+}
+impl<F: FnMut(usize) -> f32 + Send> VoiceSource for Timed<F> {
+    fn rate(&self) -> u32 {
+        16_000
+    }
+    fn read(&mut self, out: &mut Vec<f32>) -> Status {
+        let mut total = (self.started.elapsed().as_secs_f64() * 16_000.0) as usize;
+        if let Some(allowed) = &self.allowed {
+            total = allowed.load(Ordering::Acquire);
+        }
+        out.extend((self.given..total).map(|i| (self.sample)(i)));
+        self.given = total.max(self.given);
+        self.heard.store(self.given, Ordering::Release);
+        Status::Live
+    }
+}
+
+/// A transcriber that answers each segment only when the test says what.
+struct Gate(Arc<Mutex<mpsc::Receiver<Result<String, CodexError>>>>);
+impl Remote for Gate {
+    fn transcribe(&mut self, _pcm: &[i16], _prompt: Option<&str>, _timeout: Duration) -> Result<String, CodexError> {
+        let answer = self.0.lock().unwrap().recv();
+        answer.unwrap_or(Err(CodexError::Quota))
+    }
+}
+
+/// Answers every segment at once, "part1", "part2"…
+struct Auto(usize);
+impl Remote for Auto {
+    fn transcribe(&mut self, _pcm: &[i16], _prompt: Option<&str>, _timeout: Duration) -> Result<String, CodexError> {
+        self.0 += 1;
+        Ok(format!("part{}", self.0))
     }
 }
 
@@ -41,18 +103,31 @@ impl Playing for Never {
 }
 
 struct Fake {
-    answer: mpsc::Sender<Result<String, Failure>>,
+    answer: mpsc::Sender<Result<String, CodexError>>,
     played: Rc<RefCell<Vec<(usize, u32)>>>,
+}
+
+/// Quick retries, as the voice crate's tests have them.
+fn queue_options() -> queue::Options {
+    queue::Options {
+        timeout: Duration::from_secs(5),
+        backoff: vec![Duration::from_millis(1), Duration::from_millis(4), Duration::from_millis(10)],
+        probe_every: Duration::from_secs(3600),
+        unload_after: Duration::from_secs(30),
+        prompt_chars: 200,
+    }
 }
 
 fn parts(dir: &std::path::Path, heard: Result<Samples, String>, model: bool) -> (Parts, Fake) {
     let (answer, inbox) = mpsc::channel();
+    let inbox = Arc::new(Mutex::new(inbox));
     let played = Rc::new(RefCell::new(Vec::new()));
     let p = played.clone();
     let parts = Parts {
         dir: Some(dir.to_path_buf()),
         source: mic(heard),
-        transcriber: Box::new(move || Box::new(Gate(inbox)) as Box<dyn Transcribe>),
+        engines: Arc::new(move || Engines { codex: Some(Box::new(Gate(inbox.clone()))), local: None }),
+        long: long::Options { queue: queue_options(), ..long::Options::default() },
         speaker: Box::new(move |samples, rate| {
             p.borrow_mut().push((samples.len(), rate));
             Ok(Box::new(Never) as Box<dyn Playing>)
@@ -61,6 +136,11 @@ fn parts(dir: &std::path::Path, heard: Result<Samples, String>, model: bool) -> 
         authorize: Box::new(|| Ok(())),
     };
     (parts, Fake { answer, played })
+}
+
+/// The recording has sound in its journal (so a Stop now keeps some).
+fn heard_something(service: &Service) -> bool {
+    service.live.as_ref().is_some_and(|t| lock(&t.session.journal()).frames() > 0)
 }
 
 fn until(service: &mut Service, what: &str, mut done: impl FnMut(&Service) -> bool) {
@@ -79,6 +159,7 @@ fn phase(service: &Service) -> String {
 fn record(service: &mut Service) -> String {
     service.record_start(None).unwrap();
     until(service, "recording", |s| phase(s) == "recording");
+    until(service, "some sound", heard_something);
     service.record_stop();
     until(service, "saved", |s| phase(s) == "saved");
     service.state()["recording"]["id"].as_str().unwrap().to_owned()
@@ -100,11 +181,11 @@ fn a_memo_is_saved_before_it_is_transcribed_and_a_failure_keeps_it() {
     let (samples, rate) = Store::open(tmp.path().to_path_buf()).unwrap().audio(&id).unwrap();
     assert_eq!((samples.len(), rate), (24_000, 16_000));
 
-    fake.answer.send(Err(Failure::Failed("the model crashed".into()))).unwrap();
+    fake.answer.send(Err(CodexError::Server(400, "the model crashed".into()))).unwrap();
     until(&mut service, "the failure", |s| !s.needs_poll());
     let state = service.state();
     assert_eq!(state["items"][0]["transcript"], "failed", "{state}");
-    assert_eq!(state["items"][0]["error"], "the model crashed");
+    assert!(state["items"][0]["error"].as_str().unwrap().contains("the model crashed"), "{state}");
     assert!(tmp.path().join(format!("{id}.wav")).is_file(), "a failed transcription keeps the audio");
 
     // Retried, it gets its words.
@@ -114,6 +195,9 @@ fn a_memo_is_saved_before_it_is_transcribed_and_a_failure_keeps_it() {
     let state = service.state();
     assert_eq!(state["items"][0]["transcript"], "done");
     assert_eq!(state["items"][0]["text"], "call the plumber");
+    // Every segment has its words: the journal has done its work.
+    assert_eq!(journals(tmp.path()), 0);
+    assert!(tmp.path().join(format!("{id}.wav")).is_file());
 }
 
 #[test]
@@ -126,6 +210,7 @@ fn after_a_restart_the_memo_is_listed_and_plays_as_recorded() {
     // The app quits while it transcribes.
     drop(service);
     drop(fake);
+    released(tmp.path());
 
     let (p, fake) = parts(tmp.path(), Ok((Vec::new(), 16_000)), true);
     let mut again = Service::new(p);
@@ -133,9 +218,14 @@ fn after_a_restart_the_memo_is_listed_and_plays_as_recorded() {
     assert_eq!(state["items"].as_array().unwrap().len(), 2);
     assert_eq!(state["items"][0]["text"], "typed after", "newest first");
     assert_eq!(state["items"][1]["id"], id.as_str());
-    assert_eq!(state["items"][1]["transcript"], "interrupted");
+    // The start picks its recording up: it is transcribed, not left "interrupted".
+    assert_eq!(state["items"][1]["transcript"], "transcribing", "{state}");
+    // The memo's WAV is the journal's: 16 kHz, a second of what was said at 44.1 kHz.
     again.play(&id).unwrap();
-    assert_eq!(*fake.played.borrow(), [(44_100, 44_100)]);
+    let played = fake.played.borrow().clone();
+    assert_eq!(played.len(), 1);
+    assert_eq!(played[0].1, 16_000);
+    assert!(played[0].0.abs_diff(16_000) < 200, "{played:?}");
     assert_eq!(again.state()["playing"], id.as_str());
     again.play_stop();
     assert!(again.state()["playing"].is_null());
@@ -147,7 +237,7 @@ fn no_model_keeps_the_audio_and_says_so() {
     let (p, fake) = parts(tmp.path(), Ok((vec![0.1; 16_000], 16_000)), false);
     let mut service = Service::new(p);
     let id = record(&mut service);
-    fake.answer.send(Err(Failure::NoModel)).unwrap();
+    fake.answer.send(Err(CodexError::LoggedOut)).unwrap();
     until(&mut service, "no model", |s| !s.needs_poll());
     let state = service.state();
     assert_eq!(state["model"], false);
@@ -187,7 +277,8 @@ fn discarding_a_recording_keeps_nothing() {
     std::thread::sleep(Duration::from_millis(30));
     service.poll();
     assert_eq!(phase(&service), "idle");
-    assert_eq!(std::fs::read_dir(tmp.path()).unwrap().count(), 0);
+    assert_eq!(files(tmp.path()), 0);
+    assert_eq!(journals(tmp.path()), 0, "its journal goes too");
 }
 
 /// The shell's fixture with Ideas & Intents answered by `service`.
@@ -241,7 +332,7 @@ fn the_page_from_the_sidebar_keeps_typed_ideas_and_memos() {
     app.click("#ideas-stop");
     wait(&mut app, &ideas, "the memo", |a| a.find(".idea-memo").is_some());
     wait(&mut app, &ideas, "transcribing", |a| a.texts().iter().any(|t| t.starts_with("Transcribing")));
-    fake.answer.send(Err(Failure::Failed("decoder failed".into()))).unwrap();
+    fake.answer.send(Err(CodexError::Server(400, "decoder failed".into()))).unwrap();
     wait(&mut app, &ideas, "the failure", |a| a.texts().iter().any(|t| t.contains("decoder failed") && t.contains("recording is kept")));
     assert!(app.find(".idea-transcribe").is_some(), "it offers to try again");
     app.click(".idea-play");
@@ -257,23 +348,14 @@ fn the_page_from_the_sidebar_keeps_typed_ideas_and_memos() {
 /// A microphone that hears 160 samples (10 ms at 16 kHz) a beat for as long
 /// as it's on, counting them in `heard`; it opens only once `open` lets
 /// it, and not at all when it was stopped by then, as the real one does.
-fn streaming(heard: Arc<std::sync::atomic::AtomicUsize>, open: Option<mpsc::Receiver<()>>) -> Source {
+fn streaming(heard: Arc<AtomicUsize>, open: Option<mpsc::Receiver<()>>) -> MakeSource {
     let open = Mutex::new(open);
-    Arc::new(move |_device, stop: &AtomicBool, opened: &AtomicBool, _level: &Arc<AtomicU32>| {
+    Arc::new(move |_device| {
         if let Some(gate) = open.lock().unwrap().take() {
             let _ = gate.recv();
         }
-        if stop.load(Ordering::Acquire) {
-            return Ok((Vec::new(), 16_000));
-        }
-        opened.store(true, Ordering::Release);
-        let mut n = 0;
-        while !stop.load(Ordering::Acquire) {
-            n += 160;
-            heard.store(n, Ordering::Release);
-            std::thread::sleep(Duration::from_millis(10));
-        }
-        Ok((vec![0.2; n], 16_000))
+        let source = Timed { sample: |_| 0.2, started: Instant::now(), given: 0, allowed: None, heard: heard.clone() };
+        Ok(Box::new(source) as Box<dyn VoiceSource>)
     })
 }
 
@@ -281,14 +363,34 @@ fn memo_len(service: &Service, id: &str) -> usize {
     service.store().unwrap().audio(id).unwrap().0.len()
 }
 
+/// What the store folder holds besides the recordings' journals.
 fn files(dir: &std::path::Path) -> usize {
-    std::fs::read_dir(dir).unwrap().count()
+    std::fs::read_dir(dir).unwrap().flatten().filter(|e| !e.path().is_dir()).count()
+}
+
+/// Journals the recordings folder holds.
+fn journals(dir: &std::path::Path) -> usize {
+    std::fs::read_dir(dir.join("recordings")).map_or(0, |d| d.flatten().filter(|e| e.path().is_dir()).count())
+}
+
+/// Waits until no session of this process holds a journal under `dir`: the
+/// state a process that starts fresh (after a quit or a kill) is in.
+fn released(dir: &std::path::Path) {
+    let start = Instant::now();
+    loop {
+        let held = std::fs::read_dir(dir.join("recordings")).map_or(false, |d| d.flatten().any(|e| long::is_active(&e.path())));
+        if !held {
+            return;
+        }
+        assert!(start.elapsed() < Duration::from_secs(5), "a session still holds its journal");
+        std::thread::sleep(Duration::from_millis(5));
+    }
 }
 
 #[test]
 fn leaving_the_page_stops_and_saves_a_recording_and_none_starts_until_it_shows() {
     let tmp = tempfile::tempdir().unwrap();
-    let heard = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+    let heard = Arc::new(AtomicUsize::new(0));
     let (mut p, _fake) = parts(tmp.path(), Ok((Vec::new(), 16_000)), true);
     p.source = streaming(heard.clone(), None);
     let mut service = Service::new(p);
@@ -316,7 +418,7 @@ fn leaving_the_page_stops_and_saves_a_recording_and_none_starts_until_it_shows()
 #[test]
 fn leaving_while_the_microphone_starts_lets_it_go_and_keeps_nothing() {
     let tmp = tempfile::tempdir().unwrap();
-    let heard = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+    let heard = Arc::new(AtomicUsize::new(0));
     let (open, gate) = mpsc::channel();
     let (mut p, _fake) = parts(tmp.path(), Ok((Vec::new(), 16_000)), true);
     p.source = streaming(heard.clone(), Some(gate));
@@ -374,7 +476,7 @@ fn a_save_that_fails_keeps_the_draft_and_what_was_typed_since() {
 #[test]
 fn going_to_settings_a_chat_or_back_stops_and_saves_the_recording() {
     let tmp = tempfile::tempdir().unwrap();
-    let heard = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+    let heard = Arc::new(AtomicUsize::new(0));
     let (mut p, _fake) = parts(tmp.path(), Ok((Vec::new(), 16_000)), true);
     p.source = streaming(heard.clone(), None);
     let (mut app, ideas) = mount(Service::new(p));
@@ -423,20 +525,14 @@ fn going_to_settings_a_chat_or_back_stops_and_saves_the_recording() {
 /// of amplitude `TONE`, 160 samples (10 ms) a beat, and meters each beat
 /// as the real capture does (its RMS into `level`).
 const TONE: f32 = 0.1;
-fn signal(loud: Arc<AtomicBool>) -> Source {
-    Arc::new(move |_device, stop: &AtomicBool, opened: &AtomicBool, level: &Arc<AtomicU32>| {
-        opened.store(true, Ordering::Release);
-        let mut all = Vec::new();
-        while !stop.load(Ordering::Acquire) {
-            let on = loud.load(Ordering::Acquire);
-            let beat: Vec<f32> = (0..160)
-                .map(|i| if on { TONE * (std::f32::consts::TAU * 440.0 * (all.len() + i) as f32 / 16_000.0).sin() } else { 0.0 })
-                .collect();
-            level.fetch_max(rms(&beat).to_bits(), Ordering::Relaxed);
-            all.extend(beat);
-            std::thread::sleep(Duration::from_millis(10));
-        }
-        Ok((all, 16_000))
+fn signal(loud: Arc<AtomicBool>) -> MakeSource {
+    Arc::new(move |_device| {
+        let loud = loud.clone();
+        let sample = move |i: usize| {
+            if loud.load(Ordering::Acquire) { TONE * (std::f32::consts::TAU * 440.0 * i as f32 / 16_000.0).sin() } else { 0.0 }
+        };
+        let source = Timed { sample, started: Instant::now(), given: 0, allowed: None, heard: Arc::new(AtomicUsize::new(0)) };
+        Ok(Box::new(source) as Box<dyn VoiceSource>)
     })
 }
 
@@ -485,7 +581,7 @@ fn the_waveform_follows_what_the_memo_hears_and_goes_when_it_ends() {
         bars.clear();
         poll_for(&mut service, 100, &mut bars);
         assert!(bars.is_empty(), "{end}: nothing comes back after: {bars:?}");
-        until(&mut service, "ended", |s| s.recorder.is_none());
+        until(&mut service, "ended", |s| s.recorder_idle());
         assert!(service.take_levels().unwrap_or_default().is_empty(), "{end}: nothing after the end");
     }
 }
@@ -520,7 +616,7 @@ fn the_page_shows_dictation_s_waveform_while_it_records_and_not_after() {
         assert!((h - expect).abs() < 0.6, "{end}: {h} against {expect}");
         loud.store(false, Ordering::Release);
         app.click(target);
-        wait(&mut app, &ideas, "gone", |a| a.find("#ideas-voice").is_none() && ideas.service.borrow().recorder.is_none());
+        wait(&mut app, &ideas, "gone", |a| a.find("#ideas-voice").is_none() && ideas.service.borrow().recorder_idle());
         if end == "leave" {
             app.click("role:checkbox \"Settings\"");
             wait(&mut app, &ideas, "the page again", |a| a.shown("#ideas-page"));
@@ -528,4 +624,105 @@ fn the_page_shows_dictation_s_waveform_while_it_records_and_not_after() {
         assert!(app.find("#ideas-voice").is_none(), "{end}: no waveform after");
     }
     assert_eq!(app.error(), None);
+}
+
+/// Speech-like sound at 16 kHz: noise for ten seconds, then one second of
+/// silence, over and over (the segmenter cuts at such a pause).
+fn speech(i: usize) -> f32 {
+    if (i / 16_000) % 11 == 10 {
+        return 0.0;
+    }
+    let h = (i as u64).wrapping_mul(0x9E37_79B9_7F4A_7C15) >> 40;
+    (h % 2001) as f32 / 10_000.0 - 0.1
+}
+
+#[test]
+fn a_memo_killed_mid_recording_is_recovered_with_its_audio_and_transcribed() {
+    let tmp = tempfile::tempdir().unwrap();
+    let heard = Arc::new(AtomicUsize::new(0));
+    let (mut p, _fake) = parts(tmp.path(), Ok((Vec::new(), 16_000)), true);
+    p.source = {
+        let heard = heard.clone();
+        Arc::new(move |_device| {
+            let source = Timed { sample: speech, started: Instant::now(), given: 0, allowed: Some(Arc::new(AtomicUsize::new(48_000))), heard: heard.clone() };
+            Ok(Box::new(source) as Box<dyn VoiceSource>)
+        })
+    };
+    let mut service = Service::new(p);
+    service.record_start(None).unwrap();
+    until(&mut service, "recording", |s| phase(s) == "recording");
+    until(&mut service, "three seconds heard", |s| heard_something(s) && heard.load(Ordering::Acquire) == 48_000);
+    // Killed: no Stop, no save. (What the journal holds is all there is.)
+    assert_eq!(files(tmp.path()), 0, "no memo yet");
+    drop(service);
+    released(tmp.path());
+    assert_eq!(journals(tmp.path()), 1);
+
+    // A fresh start finds it: the memo is there with all its audio, and its
+    // transcription goes on.
+    let (p, fake) = parts(tmp.path(), Err("no microphone".into()), true);
+    let mut again = Service::new(p);
+    until(&mut again, "the memo", |s| s.state()["items"].as_array().is_some_and(|i| i.len() == 1));
+    let state = again.state();
+    let items = state["items"].as_array().unwrap();
+    assert_eq!(items[0]["memo"], true);
+    assert_eq!(items[0]["seconds"], 3.0, "{state}");
+    assert_eq!(items[0]["transcript"], "transcribing", "{state}");
+    let id = items[0]["id"].as_str().unwrap().to_owned();
+    assert_eq!(memo_len(&again, &id), 48_000);
+    fake.answer.send(Ok("what was said before the crash".into())).unwrap();
+    until(&mut again, "the transcript", |s| !s.needs_poll());
+    let state = again.state();
+    assert_eq!(state["items"][0]["transcript"], "done", "{state}");
+    assert_eq!(state["items"][0]["text"], "what was said before the crash");
+    assert_eq!(journals(tmp.path()), 0, "the memo is the recording now");
+    // Starting again finds nothing left to recover: one memo, still.
+    drop(again);
+    let (p, _fake) = parts(tmp.path(), Err("no microphone".into()), true);
+    assert_eq!(Service::new(p).state()["items"].as_array().unwrap().len(), 1);
+}
+
+#[test]
+fn the_transcript_grows_while_the_memo_records() {
+    let tmp = tempfile::tempdir().unwrap();
+    let allowed = Arc::new(AtomicUsize::new(0));
+    let (mut p, _fake) = parts(tmp.path(), Ok((Vec::new(), 16_000)), true);
+    p.source = {
+        let allowed = allowed.clone();
+        Arc::new(move |_device| {
+            let source = Timed { sample: speech, started: Instant::now(), given: 0, allowed: Some(allowed.clone()), heard: Arc::new(AtomicUsize::new(0)) };
+            Ok(Box::new(source) as Box<dyn VoiceSource>)
+        })
+    };
+    p.engines = Arc::new(|| Engines { codex: Some(Box::new(Auto(0))), local: None });
+    p.long.recorder = recorder::Options { drain_every: Duration::from_millis(1), ..recorder::Options::default() };
+    let mut service = Service::new(p);
+    service.record_start(None).unwrap();
+    until(&mut service, "recording", |s| phase(s) == "recording");
+    let live = |s: &Service| s.state()["recording"]["text"].as_str().unwrap_or_default().to_owned();
+    assert_eq!(live(&service), "");
+    // Twenty seconds said: the first segments have closed and were transcribed
+    // while the recording goes on.
+    allowed.store(16_000 * 20, Ordering::Release);
+    until(&mut service, "words while recording", |s| live(s).starts_with("part1"));
+    assert_eq!(phase(&service), "recording", "still recording");
+    let before = live(&service);
+    allowed.store(16_000 * 40, Ordering::Release);
+    until(&mut service, "more words while recording", |s| live(s).len() > before.len());
+    assert_eq!(phase(&service), "recording");
+
+    // Stop: the memo has the words so far at once, and the rest follow.
+    service.record_stop();
+    until(&mut service, "saved", |s| phase(s) == "saved");
+    let id = service.state()["recording"]["id"].as_str().unwrap().to_owned();
+    assert_eq!(memo_len(&service, &id), 16_000 * 40);
+    until(&mut service, "the transcript", |s| !s.needs_poll());
+    let state = service.state();
+    assert_eq!(state["items"][0]["transcript"], "done", "{state}");
+    let text = state["items"][0]["text"].as_str().unwrap();
+    assert!(text.starts_with(&before), "{text:?} after {before:?}");
+    let words: Vec<&str> = text.split(' ').collect();
+    assert!(words.len() >= 3, "{text:?}");
+    assert!(words.iter().enumerate().all(|(i, w)| *w == format!("part{}", i + 1)), "in order: {text:?}");
+    assert_eq!(journals(tmp.path()), 0);
 }

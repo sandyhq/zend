@@ -11,6 +11,7 @@ use std::{
 };
 
 use super::wav;
+use zend_voice::recorder::{SharedJournal, lock};
 
 /// Where a memo's transcript stands.
 #[derive(Serialize, Deserialize, Clone, Copy, Debug, PartialEq, Eq)]
@@ -54,7 +55,7 @@ pub fn valid_id(id: &str) -> bool {
     !id.is_empty() && id.len() <= 40 && id.bytes().all(|b| b.is_ascii_hexdigit() || b == b'-')
 }
 
-fn new_id(created: i64) -> String {
+pub(super) fn new_id(created: i64) -> String {
     static NEXT: AtomicU64 = AtomicU64::new(0);
     let n = NEXT.fetch_add(1, Ordering::Relaxed);
     let salt = (std::process::id() as u64) << 16 ^ n;
@@ -87,6 +88,16 @@ impl Store {
     pub fn open(dir: PathBuf) -> Result<Self, String> {
         std::fs::create_dir_all(&dir).map_err(|e| format!("Couldn't open {}: {e}", dir.display()))?;
         Ok(Self { dir })
+    }
+
+    pub fn dir(&self) -> &Path {
+        &self.dir
+    }
+
+    /// An id and a creation time for a memo that is about to be recorded.
+    pub fn reserve() -> (String, i64) {
+        let created = now_ms();
+        (new_id(created), created)
     }
 
     fn record(&self, id: &str) -> PathBuf {
@@ -141,6 +152,7 @@ impl Store {
 
     /// A memo: its audio on disk first, then its record (`Pending`). Only
     /// once both are in place is there a memo to transcribe.
+    #[cfg_attr(not(test), allow(dead_code))]
     pub fn add_memo(&self, samples: &[f32], rate: u32) -> Result<Idea, String> {
         let created = now_ms();
         let id = new_id(created);
@@ -153,6 +165,59 @@ impl Store {
             text: String::new(),
             audio: Some(audio),
             seconds: Some((samples.len() as f64 / rate as f64 * 10.0).round() / 10.0),
+            transcript: Some(Transcript::Pending),
+            error: None,
+        };
+        self.put(&idea)?;
+        Ok(idea)
+    }
+
+    /// A memo from a finished journal: its segments streamed into
+    /// `<id>.wav` (16 kHz, whole or not at all), then its record
+    /// (`Pending`, with the `text` so far). A record that exists already
+    /// is returned as it is: a recovery that runs twice makes one memo.
+    pub fn add_memo_from(&self, id: &str, created: i64, journal: &SharedJournal, text: &str) -> Result<Idea, String> {
+        if !valid_id(id) {
+            return Err("Not an idea".into());
+        }
+        if let Some(idea) = self.get(id).filter(|i| i.audio.is_some()) {
+            return Ok(idea);
+        }
+        let list: Vec<(u32, u64)> = lock(journal).segments().iter().map(|s| (s.index, s.frames)).collect();
+        let frames: u64 = list.iter().map(|(_, f)| f).sum();
+        let audio = format!("{id}.wav");
+        let path = self.dir.join(&audio);
+        let next = path.with_file_name(format!(".{audio}.{}.part", std::process::id()));
+        let written = (|| -> Result<(), String> {
+            let mut file = std::io::BufWriter::new(std::fs::File::create(&next).map_err(|e| e.to_string())?);
+            file.write_all(&wav::header(frames, zend_voice::journal::RATE)).map_err(|e| e.to_string())?;
+            for (index, expected) in list {
+                // (Read one segment at a time: the lock is the recording's too.)
+                let pcm = lock(journal).read_segment(index).map_err(|e| format!("{e:#}"))?;
+                if pcm.len() as u64 != expected {
+                    return Err(format!("Segment {index} is shorter than recorded"));
+                }
+                let mut bytes = Vec::with_capacity(pcm.len() * 2);
+                for s in pcm {
+                    bytes.extend_from_slice(&s.to_le_bytes());
+                }
+                file.write_all(&bytes).map_err(|e| e.to_string())?;
+            }
+            let file = file.into_inner().map_err(|e| e.to_string())?;
+            file.sync_all().map_err(|e| e.to_string())?;
+            drop(file);
+            std::fs::rename(&next, &path).map_err(|e| e.to_string())
+        })();
+        if let Err(e) = written {
+            let _ = std::fs::remove_file(&next);
+            return Err(format!("Couldn't save the recording: {e}"));
+        }
+        let idea = Idea {
+            id: id.to_owned(),
+            created,
+            text: text.to_owned(),
+            audio: Some(audio),
+            seconds: Some((frames as f64 / f64::from(zend_voice::journal::RATE) * 10.0).round() / 10.0),
             transcript: Some(Transcript::Pending),
             error: None,
         };
