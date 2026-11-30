@@ -315,12 +315,15 @@ M.length = length
 -- Holding. A tap locks the recording: it goes on until stopped.
 local TAP = 300
 local starting, held, since = false, false, 0
+-- When the press let go before the start answered (a slow start is no hold).
+local up: number? = nil
 local from_shortcut = ui.state("dictation_shortcut_held", false)
 local function finish()
 	local was = held
 	held = false
 	from_shortcut:set(false)
 	-- (The start's answer decides, when it comes.)
+	if was and starting then up = ui.now() end
 	if not was or starting then return end
 	if pending and M.active:peek() then
 		if ui.now() - since < TAP then lock() else op("stop") end
@@ -337,7 +340,7 @@ local function start(combo: string?, target: string?, click: boolean?)
 		return
 	end
 	if starting or M.active:peek() then return end
-	starting, held, since = true, not click, ui.now()
+	starting, held, since, up = true, not click, ui.now(), nil
 	from_shortcut:set(not click and combo ~= nil and string.find(combo, "+", 1, true) ~= nil)
 	local device = prefs.dictation_input:peek()
 	local b = find(target)
@@ -356,7 +359,7 @@ local function start(combo: string?, target: string?, click: boolean?)
 		if click then
 			lock()
 		elseif not held and pending then
-			if ui.now() - since < TAP then lock() else op("stop") end
+			if (up or ui.now()) - since < TAP then lock() else op("stop") end
 		end
 	end, function(err: any)
 		starting, held = false, false
