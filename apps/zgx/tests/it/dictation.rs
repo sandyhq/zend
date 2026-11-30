@@ -584,28 +584,38 @@ fn dictation_a_long_recording_warns_at_25_minutes_and_stops_at_30() {
     let dir = tempfile::tempdir().unwrap();
     let (mut a, me) = real(dir.path());
     tap(&mut a);
-    let mut warned_at = None;
-    let mut toasted = false;
+    let (mut warned_at, mut left, mut most) = (None, None, 0f64);
+    let (mut toasted, mut stopped) = (false, false);
+    // (Once done and all in the draft, its journal goes at once and the state
+    // with it: what the run showed is kept here.)
     let ended = drive(&mut a, &me, 240, |a| {
-        if warned_at.is_none() && !state(a, "dictation_warning").is_empty() {
+        let warning = state(a, "dictation_warning");
+        if warned_at.is_none() && !warning.is_empty() {
             warned_at = Some(state(a, "dictation_seconds"));
+            left = warning.parse::<u64>().ok();
         }
-        toasted |= a.tree().contains("minutes of dictation left");
-        state(a, "dictation_ended") == "limit" && state(a, "dictation_phase") != "listening"
+        most = most.max(state(a, "dictation_seconds").parse().unwrap_or(0.));
+        let tree = a.tree();
+        toasted |= tree.contains("of dictation left");
+        stopped |= tree.contains("Dictation stopped at 30 minutes");
+        state(a, "dictation_log").contains("/limit") && state(a, "dictation_phase") != "listening"
     });
-    assert!(ended, "phases{} seconds {}", state(&a, "dictation_log"), state(&a, "dictation_seconds"));
+    assert!(ended, "phases{} seconds {most}", state(&a, "dictation_log"));
     // (The microphone is faster than the poll: seen a little later.)
     let warned: f64 = warned_at.expect("a warning").parse().unwrap();
     assert!(warned >= 1500.0 && warned < 1800.0, "warned at {warned} s");
     // What is left when it's seen: at most 5 minutes (the fast microphone
     // outruns the session's events, so less in this test).
-    let left: u64 = state(&a, "dictation_warning").parse().unwrap();
+    let left = left.expect("how long is left");
     assert!(left > 0 && left <= 300, "{left} s left at the warning");
     assert!(toasted, "the 25-minute toast");
-    assert!(state(&a, "dictation_seconds").parse::<f64>().unwrap() >= 1799.0);
-    assert!(a.tree().contains("Dictation stopped at 30 minutes"), "{}", a.tree());
+    assert!(most >= 1799.0, "recorded {most} s");
+    assert!(drive(&mut a, &me, 60, |a| {
+        stopped |= a.tree().contains("Dictation stopped at 30 minutes");
+        state(a, "dictation_log").contains(":done")
+    }), "phases{}", state(&a, "dictation_log"));
+    assert!(stopped, "the 30-minute toast: {}", a.tree());
     // Every segment in the draft, in order; then the journal goes.
-    assert!(drive(&mut a, &me, 60, |a| state(a, "dictation_phase") == "done"), "{}", state(&a, "dictation_phase"));
     let text = draft(&mut a);
     let words: Vec<&str> = text.split_whitespace().collect();
     assert!(words.len() > 30, "{text}");

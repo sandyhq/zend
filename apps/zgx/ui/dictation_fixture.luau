@@ -40,7 +40,7 @@ ui.effect(function()
 	seen.warning:set(if s.warning then tostring(s.warning) else "")
 	seen.seconds:set(if s.seconds then tostring(s.seconds) else "")
 	-- Each serial's phases, in turn.
-	local now = `{s.serial}:{s.phase}{if s.locked then "*" else ""}`
+	local now = `{s.serial}:{s.phase}{if s.locked then "*" else ""}{if s.ended then "/" .. s.ended else ""}`
 	if now ~= last then
 		last = now
 		seen.log:set(seen.log:peek() .. " " .. now)
