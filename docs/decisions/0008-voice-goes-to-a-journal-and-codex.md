@@ -25,5 +25,5 @@ Rejected:
 
 - The endpoint is private: an OpenAI change can break it at any time. The fallback keeps the audio and the text (slower, from Parakeet), not the quality.
 - 30 minutes is about 90 requests against the subscription's quota; whether the endpoint limits that is unknown. A quota error is not retried.
-- Audio now leaves the device (to OpenAI) and is kept on disk: dictation for 7 days after it is transcribed, memos until the memo is deleted.
+- Audio now leaves the device (to OpenAI) and is kept on disk: dictation for 7 days after its words are in the draft (a part marked `delivered`; one never delivered is kept and offered again), memos until the memo is deleted. Only the person's × on a held recording deletes at once.
 - Parakeet slower than real time on a weak machine makes the text lag while Codex is down; the audio is safe either way.

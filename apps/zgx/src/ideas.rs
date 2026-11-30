@@ -258,7 +258,14 @@ impl Service {
             let record = journal.record().clone();
             drop(journal);
             let memo = record.meta["memo"].as_str().unwrap_or_default();
-            let kept = self.store.as_ref().ok().and_then(|s| s.get(memo)).is_some_and(|i| i.audio.is_some());
+            // (Its memo has the audio and its final words: a quit between the
+            // last word and the memo's record leaves them only here.)
+            let kept = self
+                .store
+                .as_ref()
+                .ok()
+                .and_then(|s| s.get(memo))
+                .is_some_and(|i| i.audio.is_some() && i.transcript == Some(Transcript::Done));
             if record.segments.is_empty() || (record.finished && kept) {
                 let _ = std::fs::remove_dir_all(&dir);
             } else if record.finished {
@@ -537,13 +544,15 @@ impl Service {
     }
 
     /// Change a memo's record on disk.
-    fn write_memo(&mut self, id: &str, change: impl FnOnce(&mut Idea)) {
-        let Ok(store) = self.store() else { return };
-        // (Deleted meanwhile: nothing to write.)
-        let Some(mut idea) = store.get(id) else { return };
+    /// Change a memo's record; false when it couldn't be written (a memo
+    /// deleted meanwhile has nothing to write: true).
+    fn write_memo(&mut self, id: &str, change: impl FnOnce(&mut Idea)) -> bool {
+        let Ok(store) = self.store() else { return false };
+        let Some(mut idea) = store.get(id) else { return true };
         change(&mut idea);
-        let _ = store.put(&idea);
+        let written = store.put(&idea).is_ok();
         self.reload();
+        written
     }
 
     /// Transcribe a memo again (after the model arrived, or a failure).
@@ -731,7 +740,7 @@ impl Service {
         // Every segment has its words or is kept: the memo's final record.
         self.model = (self.model_check)();
         let (text, model, why) = (take.journal_text(), self.model, take.why());
-        self.write_memo(&take.memo, |idea| {
+        let written = self.write_memo(&take.memo, |idea| {
             idea.text = text;
             if kept == 0 {
                 idea.transcript = Some(Transcript::Done);
@@ -745,7 +754,15 @@ impl Service {
             }
         });
         take.finalized = true;
-        if kept == 0 { Fate::Remove } else { Fate::Keep }
+        // (Not written: its words are only in the journal, which stays for
+        // the next start to write them.)
+        if !written {
+            Fate::Forget
+        } else if kept == 0 {
+            Fate::Remove
+        } else {
+            Fate::Keep
+        }
     }
 }
 
