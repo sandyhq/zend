@@ -562,18 +562,17 @@ impl Service {
         let meta = json!({"memo": id, "created": idea.created});
         let mut j = Journal::create(&root, &journal::new_id(), Kind::Memo, meta).map_err(|e| format!("{e:#}"))?;
         let dir = j.dir().to_owned();
-        let built = (|| -> anyhow::Result<()> {
+        let built = (|| {
             for chunk in pcm.chunks(RATE as usize * 28) {
-                j.append(chunk)?;
-                j.cut()?;
+                j.append(chunk).map_err(|e| format!("{e:#}"))?;
+                j.cut().map_err(|e| format!("{e:#}"))?;
             }
-            j.finish()?;
-            Ok(())
+            j.finish().map_err(|e| format!("{e:#}"))
         })();
         drop(j);
         if let Err(e) = built {
             let _ = std::fs::remove_dir_all(&dir);
-            return Err(format!("{e:#}"));
+            return Err(e);
         }
         let session = Session::resume(&dir, (self.engines)(), self.long.queue.clone()).map_err(|e| format!("{e:#}"))?;
         let mut take = Take::new(session, id.to_owned(), idea.created);
