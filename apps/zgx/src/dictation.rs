@@ -860,8 +860,12 @@ pub fn attach(host: &ScriptHost, ui: zgx::widgets::WeakUi, parts: Parts, wake: i
                 Some("cancel") => {
                     me.lease.borrow_mut().take();
                     // A held recording thrown away goes; a locked one's
-                    // journal stays, offered at the next start.
-                    let discard = args["discard"] == true && !me.service.borrow().locked();
+                    // journal stays, offered at the next start, until it is
+                    // done and all in its draft.
+                    let discard = args["discard"] == true && {
+                        let service = me.service.borrow();
+                        !service.locked() || service.phase() == "done"
+                    };
                     me.service.borrow_mut().cancel(discard);
                     Json::Null
                 }

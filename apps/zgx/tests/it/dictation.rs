@@ -641,7 +641,7 @@ fn dictation_a_long_recording_warns_at_25_minutes_and_stops_at_30() {
     let expected: Vec<String> = (0..words.len()).map(|i| format!("w{i}")).collect();
     assert_eq!(words, expected, "phases{}", state(&a, "dictation_log"));
     let since = std::time::Instant::now();
-    let gone = drive(&mut a, &me, 70, |_| journals(dir.path()) == 0);
+    let gone = drive(&mut a, &me, 10, |_| journals(dir.path()) == 0);
     let left: Vec<String> = walk(&dir.path().join("journals"));
     assert!(gone, "the journal stays: active {} after {:?}: {left:?}", open_journals(dir.path()), since.elapsed());
     eprintln!("dictation long: journal gone after {:?}", since.elapsed());
