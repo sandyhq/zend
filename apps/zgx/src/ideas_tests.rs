@@ -702,6 +702,34 @@ fn a_memo_killed_mid_recording_is_recovered_with_its_audio_and_transcribed() {
 }
 
 #[test]
+fn a_memo_whose_last_words_never_reached_its_record_gets_them_from_its_journal() {
+    let tmp = tempfile::tempdir().unwrap();
+    let store = Store::open(tmp.path().to_path_buf()).unwrap();
+    let (memo, created) = Store::reserve();
+    let meta = json!({"memo": memo, "created": created});
+    let mut j = Journal::create(&tmp.path().join("recordings"), &journal::new_id(), Kind::Memo, meta).unwrap();
+    j.append(&vec![1_000i16; 16_000]).unwrap();
+    j.finish().unwrap();
+    let shared: recorder::SharedJournal = Arc::new(Mutex::new(j));
+    store.add_memo_from(&memo, created, &shared, "").unwrap();
+    // Transcribed, then quit before the memo's final record was written.
+    lock(&shared)
+        .update(0, |s| {
+            s.state = zend_voice::journal::State::Done;
+            s.text = Some("the last words".into());
+        })
+        .unwrap();
+    drop(shared);
+    assert_ne!(store.get(&memo).unwrap().transcript, Some(Transcript::Done));
+
+    let (p, _fake) = parts(tmp.path(), Err("no microphone".into()), true);
+    let mut service = Service::new(p);
+    until(&mut service, "the words", |s| !s.needs_poll() && s.state()["items"][0]["text"] == "the last words");
+    assert_eq!(service.state()["items"][0]["transcript"], "done", "{}", service.state());
+    journals_gone(tmp.path());
+}
+
+#[test]
 fn the_transcript_grows_while_the_memo_records() {
     let tmp = tempfile::tempdir().unwrap();
     let allowed = Arc::new(AtomicUsize::new(0));
