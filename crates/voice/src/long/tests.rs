@@ -7,7 +7,7 @@ use crate::{
     segment::tests::speech,
 };
 use std::{
-    io::{BufRead, BufReader, Read, Write},
+    io::{Read, Write},
     net::TcpListener,
 };
 
@@ -327,6 +327,7 @@ fn long_thirty_minutes_through_the_whole_pipeline_in_order() {
 // ---- killed at minute ten ----
 
 const KILL_ENV: &str = "ZEND_VOICE_KILL_CHILD";
+const MARKER: &str = "minute-ten";
 
 /// The child of the kill test: records into $ZEND_VOICE_KILL_CHILD until
 /// it is killed. Does nothing without it.
@@ -346,8 +347,10 @@ fn long_kill_child() {
     while session.seconds() < 600.0 {
         std::thread::sleep(Duration::from_millis(2));
     }
-    println!("MINUTE_TEN {}", session.seconds());
-    std::io::stdout().flush().unwrap();
+    // A file, not stdout: the test harness may capture what a test prints.
+    let marker = Path::new(&root).join(MARKER);
+    std::fs::write(marker.with_extension("tmp"), format!("{}", session.seconds())).unwrap();
+    std::fs::rename(marker.with_extension("tmp"), marker).unwrap();
     // Recording goes on until the parent kills this process.
     loop {
         std::thread::sleep(Duration::from_secs(1));
@@ -366,22 +369,29 @@ fn long_killed_at_minute_ten_recovers_the_audio() {
     let mut child = std::process::Command::new(std::env::current_exe().unwrap())
         .args(["--exact", "long::tests::long_kill_child", "--ignored", "--nocapture", "--test-threads=1"])
         .env(KILL_ENV, root.path())
-        .stdout(std::process::Stdio::piped())
+        .stdout(std::process::Stdio::null())
         .spawn()
         .unwrap();
-    let mut lines = BufReader::new(child.stdout.take().unwrap()).lines();
+    let marker = root.path().join(MARKER);
     let said = loop {
-        match lines.next() {
-            Some(Ok(line)) if line.starts_with("MINUTE_TEN") => break line,
-            Some(_) => {}
-            None => panic!("the child ended without reaching minute ten: {:?}", child.wait()),
+        if let Ok(said) = std::fs::read_to_string(&marker) {
+            break said;
         }
+        if let Some(status) = child.try_wait().unwrap() {
+            panic!("the child ended without reaching minute ten: {status:?}");
+        }
+        if started.elapsed() > Duration::from_secs(300) {
+            let _ = child.kill();
+            panic!("the child did not reach minute ten in 5 min");
+        }
+        std::thread::sleep(Duration::from_millis(2));
     };
     // std's kill is SIGKILL on Unix: no destructor, no flush, no fsync.
     child.kill().unwrap();
     let status = child.wait().unwrap();
     assert_eq!(status.signal(), Some(9), "{status:?}");
-    eprintln!("child said {said:?} after {:?}", started.elapsed());
+    eprintln!("child had recorded {said} s after {:?}", started.elapsed());
+    std::fs::remove_file(&marker).unwrap();
 
     let offered = recoverable(root.path());
     assert_eq!(offered.len(), 1);
