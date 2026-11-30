@@ -1679,7 +1679,9 @@ return ui.component(function(props: Props): Node
 					if spoken and spoken.detail then ui.text {
 						id = "dictation-detail",
 						spoken.detail,
+						-- one line: a status beside the clock in the voice bar, its words in the tooltip
 						truncate = true,
+						tooltip = Tooltip { spoken.detail },
 						shrink = 1,
 						min_w = 0,
 						text_size = "$font.size.xs",
