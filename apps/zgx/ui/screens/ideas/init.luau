@@ -246,7 +246,7 @@ local function recorder(): Node
 					return locale.s("ideas.recording.warning", { time = clock(left) })
 				end,
 				style = "caption",
-				tone = "warning",
+				tone = "accent",
 				wrap = true,
 				literal = true,
 			}),
