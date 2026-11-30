@@ -394,7 +394,8 @@ fn network(e: reqwest::Error) -> CodexError {
     if e.is_timeout() {
         return CodexError::Timeout;
     }
-    let mut message = e.without_url().to_string();
+    let e = e.without_url();
+    let mut message = e.to_string();
     let mut source = std::error::Error::source(&e);
     while let Some(s) = source {
         message.push_str(": ");
