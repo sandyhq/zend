@@ -27,7 +27,9 @@ if ! docker image inspect "$IMAGE" >/dev/null 2>&1; then
   docker build -t "$IMAGE" -f "$ROOT/infra/dev/Dockerfile" "$ROOT/scripts/ci" >&2
 fi
 
-env=(-e CARGO_TERM_COLOR="${CARGO_TERM_COLOR:-auto}")
+# ONNX Runtime's download (ort-sys) outside the home folder: a mount under it
+# shows up in device_stats' volume list and fails its test.
+env=(-e CARGO_TERM_COLOR="${CARGO_TERM_COLOR:-auto}" -e ORT_CACHE_DIR=/opt/ort-cache)
 name="${TARGET:-$(basename "$ROOT" | tr -c 'a-zA-Z0-9_.\n-' '_')}"
 target="zend-dev-target-$name"
 if [ "${NIGHTLY:-1}" = 1 ]; then
@@ -54,5 +56,5 @@ exec docker run --rm "${tty[@]}" "${sbx[@]}" --init --memory 12g --memory-swap 1
   -v zend-dev-registry:/opt/cargo/registry \
   -v zend-dev-git:/opt/cargo/git \
   -v zend-dev-kache:/opt/kache-store \
-  -v zend-dev-ort:/home/ubuntu/.cache/ort.pyke.io \
+  -v zend-dev-ort:/opt/ort-cache \
   "${env[@]}" -w /src "$IMAGE" "$@"
