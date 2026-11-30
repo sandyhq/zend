@@ -30,13 +30,21 @@ ui.command { id = "fail", run = function() D.state:set({ serial = serial, phase 
 local seen = {
 	phase = ui.state("dictation_phase", ""), ended = ui.state("dictation_ended", ""),
 	warning = ui.state("dictation_warning", ""), seconds = ui.state("dictation_seconds", ""),
+	log = ui.state("dictation_log", ""),
 }
+local last = ""
 ui.effect(function()
 	local s = D.state:get()
 	seen.phase:set(tostring(s.phase or ""))
 	seen.ended:set(tostring(s.ended or ""))
 	seen.warning:set(if s.warning then tostring(s.warning) else "")
 	seen.seconds:set(if s.seconds then tostring(s.seconds) else "")
+	-- Each serial's phases, in turn.
+	local now = `{s.serial}:{s.phase}{if s.locked then "*" else ""}`
+	if now ~= last then
+		last = now
+		seen.log:set(seen.log:peek() .. " " .. now)
+	end
 end)
 return ui.column {
 	w_full = true, h_full = true, justify = "end", p = "$space.4",

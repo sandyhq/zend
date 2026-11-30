@@ -261,6 +261,8 @@ fn dictation_stops_when_the_microphone_is_released_outside_it() {
     a.ui.dispatch(zgx::input::InputEvent::PointerDown { x, y, button: zgx::input::PointerButton::Primary });
     assert!(a.wait_until(|_| ops(&heard, "start") == 1));
     assert_eq!(heard.borrow().iter().find(|o| o["op"] == "start").unwrap()["target"], "main");
+    // Held past a tap (a tap locks).
+    a.skip_frames(30);
     a.ui.dispatch(zgx::input::InputEvent::PointerMove { x: 500., y: 50. });
     a.ui.dispatch(zgx::input::InputEvent::PointerUp { x: 500., y: 50., button: zgx::input::PointerButton::Primary });
     assert!(a.wait_until(|_| ops(&heard, "cancel") + ops(&heard, "stop") >= 1), "release outside stops capture");
@@ -488,7 +490,7 @@ fn dictation_an_unfinished_recording_is_offered_at_the_next_start() {
 }
 
 #[test]
-fn voice_page_shows_the_service_and_the_codex_login() {
+fn dictation_settings_voice_shows_the_service_and_the_codex_login() {
     let (mut a, heard) = at_with("voice_fixture.luau", Play { installed: true, logged_in: true, ..Play::default() });
     assert!(a.wait_until(|_| ops(&heard, "status") >= 1));
     a.frames(5);
@@ -519,7 +521,17 @@ fn speech() -> (Vec<f32>, u32) {
 }
 /// The fixture with the real service: a microphone saying speech-60s.wav
 /// over and over, as fast as it's read.
+struct Offline;
+impl zend_voice::queue::Remote for Offline {
+    fn transcribe(&mut self, _pcm: &[i16], _prompt: Option<&str>, _timeout: std::time::Duration) -> Result<String, zend_voice::codex::CodexError> {
+        Err(zend_voice::codex::CodexError::Network("offline".into()))
+    }
+}
 fn real(root: &std::path::Path) -> (TestApp, Rc<zend_zgx::dictation::Dictation>) {
+    real_with(root, true)
+}
+/// With words false, nothing transcribes (offline, no local model).
+fn real_with(root: &std::path::Path, words: bool) -> (TestApp, Rc<zend_zgx::dictation::Dictation>) {
     let mut app = TestApp::new(|r| ScriptHost::new(r, PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("ui/dictation_fixture.luau")));
     let (samples, rate) = speech();
     let parts = zend_zgx::dictation::Parts {
@@ -530,7 +542,10 @@ fn real(root: &std::path::Path) -> (TestApp, Rc<zend_zgx::dictation::Dictation>)
             let mic = zend_zgx::dictation::test_mic::WavMic::new(samples.clone(), rate).fast(None);
             Ok(Box::new(mic) as Box<dyn zend_voice::recorder::Source>)
         }),
-        engines: Box::new(|_| zend_voice::queue::Engines { codex: Some(Box::new(Words(0))), local: None }),
+        engines: Box::new(move |_| zend_voice::queue::Engines {
+            codex: Some(if words { Box::new(Words(0)) } else { Box::new(Offline) }),
+            local: None,
+        }),
         options: zend_voice::long::Options::default(),
         authorize: || Ok(()),
         login: std::sync::Arc::new(|| json!({"state":"out"})),
@@ -556,6 +571,9 @@ fn drive(a: &mut TestApp, me: &zend_zgx::dictation::Dictation, secs: u64, mut do
     }
     false
 }
+fn open_journals(root: &std::path::Path) -> usize {
+    std::fs::read_dir(root.join("journals")).map_or(0, |d| d.filter_map(|e| e.ok()).filter(|e| zend_voice::long::is_active(&e.path())).count())
+}
 fn journals(root: &std::path::Path) -> usize {
     std::fs::read_dir(root.join("journals")).map_or(0, |d| d.filter(|e| e.as_ref().is_ok_and(|e| e.path().is_dir())).count())
 }
@@ -575,8 +593,10 @@ fn dictation_a_long_recording_warns_at_25_minutes_and_stops_at_30() {
         state(a, "dictation_ended") == "limit" && state(a, "dictation_phase") != "listening"
     });
     assert!(ended, "phase {} seconds {}", state(&a, "dictation_phase"), state(&a, "dictation_seconds"));
+    // (The microphone is faster than the poll: seen a little later.)
     let warned: f64 = warned_at.expect("a warning").parse().unwrap();
-    assert!((1495.0..=1510.0).contains(&warned), "warned at {warned} s");
+    assert!(warned >= 1500.0 && warned < 1800.0, "warned at {warned} s");
+    assert_eq!(state(&a, "dictation_warning"), "300", "5 minutes before the end: at 25 min");
     assert!(toasted, "the 25-minute toast");
     assert!(state(&a, "dictation_seconds").parse::<f64>().unwrap() >= 1799.0);
     assert!(a.tree().contains("Dictation stopped at 30 minutes"), "{}", a.tree());
@@ -585,8 +605,9 @@ fn dictation_a_long_recording_warns_at_25_minutes_and_stops_at_30() {
     let text = draft(&mut a);
     let words: Vec<&str> = text.split_whitespace().collect();
     assert!(words.len() > 30, "{text}");
+    eprintln!("dictation long: {} segments, phases{}", words.len(), state(&a, "dictation_log"));
     let expected: Vec<String> = (0..words.len()).map(|i| format!("w{i}")).collect();
-    assert_eq!(words, expected);
+    assert_eq!(words, expected, "phases{}", state(&a, "dictation_log"));
     assert!(drive(&mut a, &me, 10, |_| journals(dir.path()) == 0), "the journal stays");
     assert_eq!(a.error(), None);
 }
