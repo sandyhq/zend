@@ -137,7 +137,20 @@ enum Fate {
 fn discard(session: Session) {
     let dir = session.dir().to_owned();
     drop(session);
-    let _ = std::fs::remove_dir_all(dir);
+    forget(dir);
+}
+
+/// Remove a journal directory once no session of this process holds it (the
+/// transcriber may still be finishing a request: it writes there until then).
+/// Off the UI thread; a journal left by a quit meanwhile is found at the next start.
+fn forget(dir: PathBuf) {
+    let _ = std::thread::Builder::new().name("ideas-forget".into()).spawn(move || {
+        let start = std::time::Instant::now();
+        while long::is_active(&dir) && start.elapsed() < Duration::from_secs(120) {
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        let _ = std::fs::remove_dir_all(dir);
+    });
 }
 
 /// A recording's sound (any rate, mono) as 16 kHz samples: each output
@@ -670,7 +683,7 @@ impl Service {
                 Fate::Remove => {
                     let dir = take.session.dir().to_owned();
                     drop(take);
-                    let _ = std::fs::remove_dir_all(dir);
+                    forget(dir);
                 }
             }
         }

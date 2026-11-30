@@ -278,8 +278,11 @@ fn discarding_a_recording_keeps_nothing() {
     service.poll();
     assert_eq!(phase(&service), "idle");
     assert_eq!(files(tmp.path()), 0);
-    let left: Vec<String> = std::fs::read_dir(tmp.path().join("recordings")).unwrap().flatten().map(|e| format!("{:?} {:?}", e.path(), std::fs::read_dir(e.path()).map(|d| d.flatten().map(|f| f.file_name()).collect::<Vec<_>>()))).collect();
-    assert_eq!(journals(tmp.path()), 0, "its journal goes too: {left:?}");
+    let start = Instant::now();
+    while journals(tmp.path()) > 0 {
+        assert!(start.elapsed() < Duration::from_secs(5), "its journal goes too");
+        std::thread::sleep(Duration::from_millis(5));
+    }
 }
 
 /// The shell's fixture with Ideas & Intents answered by `service`.
@@ -603,6 +606,7 @@ fn the_page_shows_dictation_s_waveform_while_it_records_and_not_after() {
     wait(&mut app, &ideas, "the page", |a| a.find("#ideas-page").is_some());
     assert!(app.find("#ideas-voice").is_none(), "no waveform before Record");
     for (end, target) in [("stop", "#ideas-stop"), ("discard", "#ideas-discard"), ("leave", "role:checkbox \"Settings\"")] {
+        wait(&mut app, &ideas, "Record again", |a| a.shown("#ideas-record"));
         app.click("#ideas-record");
         wait(&mut app, &ideas, "recording", |a| a.text("#ideas-recording-status").starts_with("Recording") && a.shown("#voice-wave"));
         let start = Instant::now();
