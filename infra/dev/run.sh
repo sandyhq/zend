@@ -54,4 +54,5 @@ exec docker run --rm "${tty[@]}" "${sbx[@]}" --init --memory 12g --memory-swap 1
   -v zend-dev-registry:/opt/cargo/registry \
   -v zend-dev-git:/opt/cargo/git \
   -v zend-dev-kache:/opt/kache-store \
+  -v zend-dev-ort:/home/ubuntu/.cache/ort.pyke.io \
   "${env[@]}" -w /src "$IMAGE" "$@"
