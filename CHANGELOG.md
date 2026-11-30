@@ -2,6 +2,11 @@
 
 Changes of this fork (sandyhq/zend), newest first. Upstream changes are in the git history.
 
+## 2026-11-30
+
+### Changed
+- Ideas voice memos record through the voice crate's long session (plan `voice-recording`, G5): up to 30 minutes (a warning at 25), the sound goes to a journal on disk as it is heard, the words appear on the page while it records (Codex login first, else Parakeet, else the audio is kept), the memo's WAV (16 kHz) is built from the journal at Stop, and a memo killed mid-recording is recovered with its audio at the next start (`apps/zgx/src/ideas.rs`, `apps/zgx/src/ideas/take.rs`, `apps/zgx/ui/screens/ideas`).
+
 ## 2026-11-28
 
 ### Added
