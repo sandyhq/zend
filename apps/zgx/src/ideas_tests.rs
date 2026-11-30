@@ -575,7 +575,11 @@ fn the_waveform_follows_what_the_memo_hears_and_goes_when_it_ends() {
         // The signal: the newest bars are its loudness, the older ones still quiet.
         loud.store(true, Ordering::Release);
         poll_for(&mut service, 300, &mut bars);
-        assert!((bars[0] - tone).abs() < 0.02, "{end}: {} against {tone}", bars[0]);
+        // (A chunk the writer drained a moment after the tone began holds less
+        // than a period of it: take the loudest of the newest bars.)
+        let loudest = bars.iter().take(8).cloned().fold(0.0, f32::max);
+        assert!((loudest - tone).abs() < 0.02, "{end}: {loudest} against {tone}: {bars:?}");
+        assert!(bars[0] > 0.0, "{end}: the newest bar hears it: {bars:?}");
         assert_eq!(*bars.last().unwrap(), 0.0, "{end}: the silence scrolled on");
         loud.store(false, Ordering::Release);
         match end {
