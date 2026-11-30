@@ -317,7 +317,7 @@ impl Service {
         // (Under a second held: a slip, nothing worth offering again.)
         let slip = !self.locked() && self.session.as_ref().is_some_and(|s| s.seconds() < 1.0);
         let discard = discard || slip;
-        let dir = self.session.as_ref().map(|s| s.dir());
+        let dir = self.session.as_ref().map(|s| s.dir()).or_else(|| self.dir.clone());
         self.session = None;
         // (What was drawn stays until the next recording: the bar is on
         // its way out.)
@@ -585,6 +585,7 @@ impl Service {
             self.state["phase"] = json!("failed");
             self.state["error"] = json!("Transcription is taking long. The recording is kept; Zend offers it at the next dictation.");
         }
+        let locked = self.locked();
         let Some(session) = &mut self.session else { return };
         let mut settled = None;
         while let Some(event) = session.poll() {
@@ -595,7 +596,7 @@ impl Service {
                 long::Event::Text { index, text, via } => {
                     self.seen.cut.insert(index);
                     self.seen.kept.remove(&index);
-                    if self.locked() && !self.skip.contains(&index) {
+                    if locked && !self.skip.contains(&index) {
                         self.texts.push(json!({"index": index, "text": text}));
                         self.texts_changed = true;
                     }
@@ -612,10 +613,10 @@ impl Service {
                 long::Event::Ended { reason, .. } => {
                     self.state["ended"] = json!(ended(reason));
                     self.meter.freeze(Instant::now());
-                    if matches!(self.phase(), "starting" | "listening") {
+                    if matches!(self.state["phase"].as_str(), Some("starting" | "listening")) {
                         self.state["phase"] = json!("finalizing");
                     }
-                    if !self.locked() {
+                    if !locked {
                         self.deadline.get_or_insert_with(|| Instant::now() + HOLD_DEADLINE);
                     }
                 }
@@ -625,7 +626,7 @@ impl Service {
         }
         self.state["seconds"] = json!(session.seconds().floor());
         self.state["segments"] = self.seen.counts();
-        if self.phase() == "listening" && self.meter.record(Instant::now(), session.take_level()) {
+        if self.state["phase"] == "listening" && self.meter.record(Instant::now(), session.take_level()) {
             self.levels_changed = true;
         }
         let Some(kept) = settled else { return };
@@ -771,7 +772,9 @@ pub(crate) fn levels_value(levels: &[f32]) -> Value {
 /// what's happening in the shared `dictation`.
 pub fn install(cx: &mut WindowContext, host: &ScriptHost) {
     let (wake, mut work) = zgx::task::latest::<()>();
-    let me = attach(host, cx.ui.downgrade(), Parts::real(), move || wake.send(()));
+    let me = attach(host, cx.ui.downgrade(), Parts::real(), move || {
+        let _ = wake.send(());
+    });
     // The window's tasks keep it, so closing the window ends a recording
     // (its journal stays, offered at the next start).
     // No timer while nothing is recording or downloading.
