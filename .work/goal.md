@@ -26,7 +26,7 @@ Plan and decisions: zend-home-repo `plans/voice-recording/` (proposal.md, design
 - [x] 4. G4: composer dictation on the long session (tap to lock, live segments, undo steps, recording bar, recovery prompt, test microphone, Settings → Voice) — doer: child
 - [x] 5. G5: Ideas memos on the journal, live transcript, crash recovery — doer: child
 - [x] 6. G6: retention sweep at start and every 6 h — doer: child
-- [ ] 7. Docs: CHANGELOG.md, docs/features.md, docs/reference/desktop-dictation.md, an ADR for the endpoint and the journal — doer: self
+- [x] 7. Docs: CHANGELOG.md, docs/features.md, docs/reference/desktop-dictation.md, an ADR for the endpoint and the journal — doer: self
 - [ ] 8. Whole workspace and apps/zgx test runs compared with the main baseline — doer: child
 - [ ] 9. Review round (GPT-6.2 Sol, the code was written by Claude) — doer: child
 - [ ] 10. Stage an installable build and a switch script for the owner — doer: self
@@ -34,6 +34,7 @@ Plan and decisions: zend-home-repo `plans/voice-recording/` (proposal.md, design
 ## Lessons
 
 <!-- what this generation learned, one line each, ending " — check: `<cmd>`" or " — no check: <reason>" -->
+- pi's read tool truncates large files; writing its output back cut 64 lines from CHANGELOG.md and docs/features.md. Edit big files in place (edit tool, python), and look at the diff stat before committing — check: `git diff --stat HEAD~1` shows only the lines meant
 
 ## Feedback
 
