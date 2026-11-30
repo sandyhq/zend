@@ -30,7 +30,7 @@ ui.command { id = "fail", run = function() D.state:set({ serial = serial, phase 
 local seen = {
 	phase = ui.state("dictation_phase", ""), ended = ui.state("dictation_ended", ""),
 	warning = ui.state("dictation_warning", ""), seconds = ui.state("dictation_seconds", ""),
-	log = ui.state("dictation_log", ""),
+	log = ui.state("dictation_log", ""), most = ui.state("dictation_most_seconds", 0),
 }
 local last = ""
 ui.effect(function()
@@ -39,6 +39,7 @@ ui.effect(function()
 	seen.ended:set(tostring(s.ended or ""))
 	seen.warning:set(if s.warning then tostring(s.warning) else "")
 	seen.seconds:set(if s.seconds then tostring(s.seconds) else "")
+	if s.seconds and s.seconds > seen.most:peek() then seen.most:set(s.seconds) end
 	-- Each serial's phases, in turn.
 	local now = `{s.serial}:{s.phase}{if s.locked then "*" else ""}{if s.ended then "/" .. s.ended else ""}`
 	if now ~= last then

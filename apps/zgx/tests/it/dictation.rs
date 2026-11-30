@@ -609,6 +609,12 @@ fn dictation_a_long_recording_warns_at_25_minutes_and_stops_at_30() {
     let left = left.expect("how long is left");
     assert!(left > 0 && left <= 300, "{left} s left at the warning");
     assert!(toasted, "the 25-minute toast");
+    // (The state at the end lasts a frame: the fixture keeps the most it saw.)
+    let kept = a.host.states().into_iter().find_map(|(k, v)| match v {
+        Value::Num(n) if k == "dictation_most_seconds" => Some(n),
+        _ => None,
+    });
+    let most = most.max(kept.unwrap_or(0.));
     assert!(most >= 1799.0, "recorded {most} s");
     assert!(drive(&mut a, &me, 60, |a| {
         stopped |= a.tree().contains("Dictation stopped at 30 minutes");
