@@ -165,12 +165,13 @@ local function insert(l: any, b: any, item: any): boolean
 	el:set_selection_bytes(moved(a), moved(c))
 	return true
 end
--- A locked recording that's done and all in its draft: its journal goes, and
--- a Send pressed meanwhile goes on.
+-- A locked recording that's done and all in its draft: its journal is marked
+-- delivered (kept a week, not offered again), and a Send pressed meanwhile
+-- goes on.
 local function settle(l: any)
 	if not l.done or l.used < #(M.texts:peek().items or {}) then return end
 	live = nil
-	op("cancel", { discard = true })
+	op("cancel", { delivered = true })
 	if l.send then
 		ui.after(0, function()
 			local b = find(l.target)
@@ -605,7 +606,8 @@ ui.effect(function()
 		local text = s.text or ""
 		if not string.find(text, "%S") then
 			toast.show { title = ui.t("chat.dictation.no_speech"):get(), tone = "warning" }
-			op("cancel", { discard = true })
+			-- (Nothing to insert: its audio is kept a week all the same.)
+			op("cancel", { delivered = true })
 			return
 		end
 		-- One paste is one native undo operation, selection replaced included.
@@ -621,11 +623,12 @@ ui.effect(function()
 				if binding == p.binding and binding.key() == p.key and not binding.blocked() and binding.value:peek() == expected then
 					binding.send()
 				end
-				op("cancel", { discard = true })
+				op("cancel", { delivered = true })
 			end)
 			return
 		end
-		op("cancel", { discard = true }) -- The words are in the draft: nothing keeps them.
+		-- The words are in the draft: its audio is kept a week, not offered again.
+		op("cancel", { delivered = true })
 	elseif s.phase == "failed" or s.phase == "cancelled" then
 		pending = nil
 		if s.phase == "failed" then say(s.error) end

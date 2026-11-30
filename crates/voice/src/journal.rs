@@ -467,13 +467,15 @@ impl Journal {
         self.commit(record)
     }
 
-    /// Mark closed segments as delivered (their text reached the person);
-    /// `None`: every closed segment. Durable on return.
+    /// Mark transcribed segments as delivered (their text reached the
+    /// person); `None`: every transcribed segment. One not done (open,
+    /// waiting, kept) is left as it is: its text can't have reached anyone.
+    /// Durable on return.
     pub fn deliver(&mut self, indices: Option<&[u32]>) -> Result<()> {
         let mut record = self.record.clone();
         let mut changed = false;
         for s in &mut record.segments {
-            if !s.delivered && s.state != State::Open && indices.is_none_or(|i| i.contains(&s.index)) {
+            if !s.delivered && s.state == State::Done && indices.is_none_or(|i| i.contains(&s.index)) {
                 s.delivered = true;
                 changed = true;
             }

@@ -27,8 +27,8 @@ impl Recording for Fake {
     fn dir(&self) -> PathBuf {
         PathBuf::from("/nonexistent/dictation-test")
     }
-    fn meta(&self, _change: &mut dyn FnMut(&mut Json)) -> Result<(), String> {
-        Ok(())
+    fn deliverer(&self) -> Deliver {
+        Rc::new(|_| Ok(()))
     }
 }
 impl Drop for Fake {
@@ -254,4 +254,20 @@ fn dictation_lease_rejects_ime_and_edits_changed_back() {
     editor.paste("");
     assert_eq!(editor.editor.borrow().text().as_ref(), "");
     assert!(!lease.valid(), "revision protects against edit-and-revert");
+}
+#[test]
+fn dictation_inserted_reads_delivered_and_the_meta_of_journals_before_it() {
+    use zend_voice::journal::{Journal, State};
+    let root = tempfile::tempdir().unwrap();
+    let mut j = Journal::create(root.path(), "a", Kind::Dictation, json!({"inserted": [2, 0]})).unwrap();
+    for _ in 0..4 {
+        j.append(&[1, 2, 3]).unwrap();
+        j.cut().unwrap();
+    }
+    j.finish().unwrap();
+    for i in 0..4 {
+        j.set_state(i, State::Done).unwrap();
+    }
+    j.deliver(Some(&[1])).unwrap();
+    assert_eq!(inserted(j.record()), BTreeSet::from([0, 1, 2]));
 }

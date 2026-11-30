@@ -598,8 +598,8 @@ fn dictation_a_long_recording_warns_at_25_minutes_and_stops_at_30() {
     tap(&mut a);
     let (mut warned_at, mut left, mut most) = (None, None, 0f64);
     let (mut toasted, mut stopped) = (false, false);
-    // (Once done and all in the draft, its journal goes at once and the state
-    // with it: what the run showed is kept here.)
+    // (Once done and all in the draft, the state goes at once: what the run
+    // showed is kept here.)
     let ended = drive(&mut a, &me, 240, |a| {
         let warning = state(a, "dictation_warning");
         if warned_at.is_none() && !warning.is_empty() {
@@ -633,7 +633,8 @@ fn dictation_a_long_recording_warns_at_25_minutes_and_stops_at_30() {
         state(a, "dictation_log").contains(":done")
     }), "phases{}", state(&a, "dictation_log"));
     assert!(stopped, "the 30-minute toast: {}", a.tree());
-    // Every segment in the draft, in order; then the journal goes.
+    // Every segment in the draft, in order; then the journal is delivered:
+    // kept for retention, not offered again.
     let text = draft(&mut a);
     let words: Vec<&str> = text.split_whitespace().collect();
     assert!(words.len() > 30, "{text}");
@@ -641,10 +642,11 @@ fn dictation_a_long_recording_warns_at_25_minutes_and_stops_at_30() {
     let expected: Vec<String> = (0..words.len()).map(|i| format!("w{i}")).collect();
     assert_eq!(words, expected, "phases{}", state(&a, "dictation_log"));
     let since = std::time::Instant::now();
-    let gone = drive(&mut a, &me, 10, |_| journals(dir.path()) == 0);
-    let left: Vec<String> = walk(&dir.path().join("journals"));
-    assert!(gone, "the journal stays: active {} after {:?}: {left:?}", open_journals(dir.path()), since.elapsed());
-    eprintln!("dictation long: journal gone after {:?}", since.elapsed());
+    let root = dir.path().join("journals");
+    let settled = drive(&mut a, &me, 10, |_| open_journals(dir.path()) == 0 && zend_voice::long::recoverable(&root).is_empty());
+    assert!(settled, "still offered: active {} after {:?}", open_journals(dir.path()), since.elapsed());
+    assert_eq!(journals(dir.path()), 1, "kept for retention: {:?}", walk(&root));
+    eprintln!("dictation long: journal delivered after {:?}", since.elapsed());
     assert_eq!(a.error(), None);
 }
 

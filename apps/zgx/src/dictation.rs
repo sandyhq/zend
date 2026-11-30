@@ -154,9 +154,14 @@ trait Recording {
     fn seconds(&self) -> f64;
     fn retry(&self);
     fn dir(&self) -> PathBuf;
-    /// Change its journal's meta.
-    fn meta(&self, change: &mut dyn FnMut(&mut Json)) -> Result<(), String>;
+    /// What marks its segments as in a draft ([`Journal::deliver`]), kept
+    /// once the session has gone.
+    ///
+    /// [`Journal::deliver`]: zend_voice::journal::Journal::deliver
+    fn deliverer(&self) -> Deliver;
 }
+/// Marks segments as delivered (`None`: every transcribed one).
+type Deliver = Rc<dyn Fn(Option<&[u32]>) -> Result<(), String>>;
 impl Recording for long::Session {
     fn poll(&mut self) -> Option<long::Event> {
         self.poll()
@@ -181,12 +186,18 @@ impl Recording for long::Session {
     fn dir(&self) -> PathBuf {
         long::Session::dir(self).to_owned()
     }
-    fn meta(&self, change: &mut dyn FnMut(&mut Json)) -> Result<(), String> {
+    fn deliverer(&self) -> Deliver {
         let journal = self.journal();
-        let mut journal = zend_voice::recorder::lock(&journal);
-        let mut meta = journal.record().meta.clone();
-        change(&mut meta);
-        journal.set_meta(meta).map_err(|e| e.to_string())
+        let dir = long::Session::dir(self).to_owned();
+        Rc::new(move |indices| {
+            let mut journal = zend_voice::recorder::lock(&journal);
+            // Once no session holds it, what's on disk is newer than what
+            // this handle kept (a window may have recovered it since).
+            if !long::is_active(&dir) {
+                *journal = zend_voice::journal::Journal::open(&dir).map_err(|e| e.to_string())?;
+            }
+            journal.deliver(indices).map_err(|e| e.to_string())
+        })
     }
 }
 
@@ -262,6 +273,7 @@ struct Service {
     /// The journal of the recording at hand, for what the composer says it
     /// inserted after the session went.
     dir: Option<PathBuf>,
+    deliver: Option<Deliver>,
 }
 impl Service {
     fn new(parts: Parts) -> Self {
@@ -279,6 +291,7 @@ impl Service {
             texts_changed: false,
             skip: BTreeSet::new(),
             dir: None,
+            deliver: None,
         }
     }
     fn phase(&self) -> &str {
@@ -311,8 +324,9 @@ impl Service {
             .until_next(Instant::now())
             .map_or(BEAT, |d| (d + Duration::from_millis(1)).min(BEAT))
     }
-    /// Drop the recording at hand (its journal stays, offered at the next
-    /// start), or with `discard` its journal too.
+    /// Drop the recording at hand: its journal stays, offered at the next
+    /// start until its words are all in a draft, then kept for retention to
+    /// sweep. With `discard` (the person's × on a held one) its journal goes.
     fn cancel(&mut self, discard: bool) {
         // (Under a second held: a slip, nothing worth offering again.)
         let slip = !self.locked() && self.session.as_ref().is_some_and(|s| s.seconds() < 1.0);
@@ -330,6 +344,7 @@ impl Service {
             forget(dir);
             self.dir = None;
         }
+        self.deliver = None;
         self.state = json!({"phase":"cancelled", "serial":self.serial});
     }
     fn stop(&mut self) {
@@ -391,14 +406,16 @@ impl Service {
     /// The oldest unfinished recording, if one has anything not yet in a draft.
     fn offer(&self, root: &Path) -> Option<Json> {
         for summary in long::recoverable(root) {
-            let inserted = inserted(&summary.record.meta);
+            let inserted = inserted(&summary.record);
             let left: Vec<_> = summary.record.segments.iter().filter(|s| !inserted.contains(&s.index)).collect();
             if left.is_empty() {
-                // Everything is in a draft already: nothing to offer, ever.
-                if let Ok(mut journal) = zend_voice::journal::Journal::open(&summary.dir)
-                    && !journal.record().finished
-                {
-                    let _ = journal.finish();
+                // Everything is in a draft already: nothing to offer, ever
+                // (retention sweeps it).
+                if let Ok(mut journal) = zend_voice::journal::Journal::open(&summary.dir) {
+                    if !journal.record().finished {
+                        let _ = journal.finish();
+                    }
+                    let _ = journal.deliver(Some(&inserted.iter().copied().collect::<Vec<_>>()));
                 }
                 continue;
             }
@@ -417,6 +434,7 @@ impl Service {
     }
     fn begin(&mut self, session: Box<dyn Recording>, skip: BTreeSet<u32>) {
         self.dir = Some(session.dir());
+        self.deliver = Some(session.deliverer());
         self.session = Some(session);
         self.serial += 1;
         self.seen = Seen::default();
@@ -443,7 +461,7 @@ impl Service {
         let device = args["device"].as_str().filter(|s| !s.is_empty());
         let source = (self.parts.microphone)(device)?;
         let locked = args["locked"] == true;
-        let meta = json!({"target": args["target"], "key": args["key"], "inserted": []});
+        let meta = json!({"target": args["target"], "key": args["key"]});
         let session = long::Session::start_with(
             &root,
             Kind::Dictation,
@@ -469,12 +487,13 @@ impl Service {
         let root = self.root()?;
         self.idle()?;
         let dir = journal_dir(&root, id)?;
-        let meta = zend_voice::journal::Journal::open(&dir).map_err(|e| e.to_string())?.record().meta.clone();
+        let record = zend_voice::journal::Journal::open(&dir).map_err(|e| e.to_string())?.record().clone();
+        let meta = record.meta.clone();
         let session = long::Session::resume(&dir, (self.parts.engines)(&model), self.parts.options.queue.clone())
             .map_err(|e| e.to_string())?;
         let seconds = session.seconds().round();
         let indices: Vec<u32> = zend_voice::recorder::lock(&session.journal()).segments().iter().map(|s| s.index).collect();
-        self.begin(Box::new(session), inserted(&meta));
+        self.begin(Box::new(session), inserted(&record));
         self.seen.cut.extend(indices);
         self.state = json!({
             "phase": "finalizing", "serial": self.serial, "locked": true, "recovering": true,
@@ -489,31 +508,15 @@ impl Service {
         }
         std::fs::remove_dir_all(&dir).map_err(|e| e.to_string())
     }
-    /// The composer put segment `index` of recording `serial` in its draft.
-    fn inserted(&mut self, serial: u64, index: u32) {
+    /// The composer put segment `index` of recording `serial` in its
+    /// draft (`None`: all its words are there, or it had none).
+    fn inserted(&mut self, serial: u64, index: Option<u32>) {
         if serial != self.serial {
             return;
         }
-        let mut add = |meta: &mut Json| {
-            if !meta["inserted"].is_array() {
-                meta["inserted"] = json!([]);
-            }
-            meta["inserted"].as_array_mut().expect("an array").push(json!(index));
-        };
-        let result = match &self.session {
-            Some(session) => session.meta(&mut add),
-            None => match &self.dir {
-                Some(dir) if !long::is_active(dir) => zend_voice::journal::Journal::open(dir)
-                    .and_then(|mut j| {
-                        let mut meta = j.record().meta.clone();
-                        add(&mut meta);
-                        j.set_meta(meta)
-                    })
-                    .map_err(|e| e.to_string()),
-                _ => Ok(()),
-            },
-        };
-        if let Err(e) = result {
+        let Some(deliver) = &self.deliver else { return };
+        if let Err(e) = deliver(index.as_ref().map(std::slice::from_ref)) {
+            // (Not delivered: offered again at the next start, never lost.)
             eprintln!("zend-zgx: dictation couldn't note an inserted segment: {e}");
         }
     }
@@ -660,12 +663,14 @@ fn journal_dir(root: &Path, id: &str) -> Result<PathBuf, String> {
     Ok(dir)
 }
 
-/// The segments a recording's meta says are in a draft already.
-fn inserted(meta: &Json) -> BTreeSet<u32> {
-    meta["inserted"]
-        .as_array()
-        .map(|a| a.iter().filter_map(|i| i.as_u64()).map(|i| i as u32).collect())
-        .unwrap_or_default()
+/// The segments of a recording in a draft already: delivered, or named in
+/// its meta's `inserted` (how journals before `delivered` said it).
+fn inserted(record: &zend_voice::journal::Record) -> BTreeSet<u32> {
+    let mut inserted: BTreeSet<u32> = record.segments.iter().filter(|s| s.delivered).map(|s| s.index).collect();
+    if let Some(legacy) = record.meta["inserted"].as_array() {
+        inserted.extend(legacy.iter().filter_map(|i| i.as_u64()).filter_map(|i| u32::try_from(i).ok()));
+    }
+    inserted
 }
 
 /// Delete a journal once no session of this process holds it (its queue
@@ -853,7 +858,7 @@ pub fn attach(host: &ScriptHost, ui: zgx::widgets::WeakUi, parts: Parts, wake: i
                     let serial = args["serial"].as_u64().unwrap_or_default();
                     let index = args["index"].as_u64().unwrap_or(u64::MAX);
                     if let Ok(index) = u32::try_from(index) {
-                        me.service.borrow_mut().inserted(serial, index);
+                        me.service.borrow_mut().inserted(serial, Some(index));
                     }
                     Json::Null
                 }
@@ -868,13 +873,19 @@ pub fn attach(host: &ScriptHost, ui: zgx::widgets::WeakUi, parts: Parts, wake: i
                 }
                 Some("cancel") => {
                     me.lease.borrow_mut().take();
-                    // A held recording thrown away goes; a locked one's
-                    // journal stays, offered at the next start, until it is
-                    // done and all in its draft.
+                    // Only a held recording the person throws away goes
+                    // (discard). Every other journal stays: offered at the
+                    // next start until its words are in a draft (delivered:
+                    // they are, or it had none), then swept by retention a
+                    // week later.
                     let discard = args["discard"] == true && {
                         let service = me.service.borrow();
-                        !service.locked() || service.phase() == "done"
+                        !service.locked() && service.session.is_some()
                     };
+                    if args["delivered"] == true {
+                        let serial = me.service.borrow().serial;
+                        me.service.borrow_mut().inserted(serial, None);
+                    }
                     me.service.borrow_mut().cancel(discard);
                     Json::Null
                 }
