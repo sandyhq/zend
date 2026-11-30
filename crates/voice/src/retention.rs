@@ -386,6 +386,7 @@ mod tests {
     }
 
     #[test]
+    #[cfg(unix)]
     fn retention_does_not_follow_a_symlink_out_of_the_root() {
         let outside = tempfile::tempdir().unwrap();
         let target = journal(outside.path(), "a", Kind::Dictation, true, State::Done);
@@ -399,6 +400,7 @@ mod tests {
     }
 
     #[test]
+    #[cfg(unix)]
     fn retention_does_not_follow_a_symlink_inside_a_journal() {
         let outside = tempfile::tempdir().unwrap();
         let precious = outside.path().join("precious.txt");
