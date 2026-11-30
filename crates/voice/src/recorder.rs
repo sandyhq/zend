@@ -291,6 +291,10 @@ impl Writer<'_> {
                     Ok(Some(index)) => {
                         self.segment_start = cut;
                         self.emit.send(Event::Cut { index, frames: at });
+                        // Cut, but the folder's fsync failed: said, not fatal.
+                        if let Some(warning) = journal.take_warning() {
+                            self.emit.send(Event::Error(warning));
+                        }
                     }
                     Ok(None) => {}
                     // Not fatal: the audio stays in the open segment, which

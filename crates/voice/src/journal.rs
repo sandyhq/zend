@@ -55,6 +55,16 @@ pub struct Segment {
     pub error: Option<String>,
     #[serde(default)]
     pub attempts: u32,
+    /// Its text reached the person (a dictation's draft): set by the owner
+    /// through [`Journal::deliver`]. A dictation with a segment not delivered
+    /// is offered again ([`unfinished`]) and never swept by retention.
+    /// Absent in journals before it: false.
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub delivered: bool,
+}
+
+fn is_false(b: &bool) -> bool {
+    !*b
 }
 
 /// `journal.json`.
@@ -75,7 +85,8 @@ pub struct Record {
     pub segments: Vec<Segment>,
 }
 
-/// A journal [`unfinished`] found: interrupted, or with segments not done.
+/// A journal [`unfinished`] found: interrupted, with segments not done, or a
+/// dictation with segments not delivered.
 #[derive(Debug, Clone)]
 pub struct Summary {
     pub dir: PathBuf,
@@ -97,6 +108,9 @@ pub struct Journal {
     /// Frames written to the open segment's file.
     open_frames: u64,
     unsynced: bool,
+    /// A write that took effect but whose folder fsync failed (see
+    /// [`Journal::take_warning`]).
+    warning: Option<String>,
 }
 
 /// An id that sorts by creation time.
@@ -204,12 +218,14 @@ impl Journal {
                     source: None,
                     error: None,
                     attempts: 0,
+                    delivered: false,
                 }],
             },
             dir,
             open: Some(open),
             open_frames: 0,
             unsynced: false,
+            warning: None,
         };
         journal.write()?;
         sync_dir(root)?;
@@ -245,6 +261,7 @@ impl Journal {
             open: None,
             open_frames: 0,
             unsynced: false,
+            warning: None,
         };
         if journal.record != before {
             journal.write()?;
@@ -378,8 +395,18 @@ impl Journal {
             source: None,
             error: None,
             attempts: 0,
+            delivered: false,
         });
-        write_record(&self.dir, &record)?;
+        match write_record(&self.dir, &record) {
+            Ok(()) => {}
+            // The new journal is in place (it names the next segment), only
+            // the folder's fsync failed: go on as cut, or the audio recorded
+            // from here would go where the journal on disk no longer reads.
+            Err(e) if e.renamed => {
+                self.warning = Some(format!("Recording goes on, but the disk may not keep the last cut: {:#}", e.error));
+            }
+            Err(e) => return Err(e.error),
+        }
         self.record = record;
         // Tidy only: reads stop at `frames` anyway.
         if file.set_len(at * FRAME_BYTES).is_ok() {
@@ -410,10 +437,9 @@ impl Journal {
             }
         }
         record.finished = true;
-        write_record(&self.dir, &record)?;
-        self.record = record;
         self.open_frames = 0;
         self.unsynced = false;
+        self.commit(record)?;
         Ok(closed)
     }
 
@@ -438,18 +464,60 @@ impl Journal {
         segment.source = changed.source;
         segment.error = changed.error;
         segment.attempts = changed.attempts;
-        write_record(&self.dir, &record)?;
-        self.record = record;
-        Ok(())
+        self.commit(record)
+    }
+
+    /// Mark closed segments as delivered (their text reached the person);
+    /// `None`: every closed segment. Durable on return.
+    pub fn deliver(&mut self, indices: Option<&[u32]>) -> Result<()> {
+        let mut record = self.record.clone();
+        let mut changed = false;
+        for s in &mut record.segments {
+            if !s.delivered && s.state != State::Open && indices.is_none_or(|i| i.contains(&s.index)) {
+                s.delivered = true;
+                changed = true;
+            }
+        }
+        if !changed {
+            return Ok(());
+        }
+        self.commit(record)
+    }
+
+    /// Every segment's text reached the person.
+    pub fn delivered(&self) -> bool {
+        self.record.segments.iter().all(|s| s.delivered)
+    }
+
+    /// Why the last write that took effect may not survive a power loss
+    /// (its folder fsync failed), once.
+    pub fn take_warning(&mut self) -> Option<String> {
+        self.warning.take()
+    }
+
+    /// Write `record` and hold it. When the new journal is in place but the
+    /// folder's fsync failed, it is held too (memory matches what a crash
+    /// would find) and the error returned.
+    fn commit(&mut self, record: Record) -> Result<()> {
+        match write_record(&self.dir, &record) {
+            Ok(()) => {
+                self.record = record;
+                Ok(())
+            }
+            Err(e) => {
+                if e.renamed {
+                    self.record = record;
+                }
+                Err(e.error)
+            }
+        }
     }
 
     /// Replace the owner's opaque data. Durable on return.
     pub fn set_meta(&mut self, meta: serde_json::Value) -> Result<()> {
         let mut record = self.record.clone();
         record.meta = meta;
-        write_record(&self.dir, &record)?;
-        self.record = record;
-        Ok(())
+        self.commit(record)
     }
 
     /// A segment's audio, 16 kHz mono. The open segment reads what is
@@ -467,22 +535,32 @@ impl Journal {
     }
 
     fn write(&mut self) -> Result<()> {
-        write_record(&self.dir, &self.record)
+        write_record(&self.dir, &self.record).map_err(|e| e.error)
     }
 }
 
-fn write_record(dir: &Path, record: &Record) -> Result<()> {
-    let tmp = dir.join(TMP);
-    let mut file = File::create(&tmp)?;
-    file.write_all(&serde_json::to_vec_pretty(record)?)?;
-    file.sync_all()?;
-    drop(file);
-    std::fs::rename(&tmp, dir.join(FILE))?;
-    sync_dir(dir)
+/// A failed write of journal.json; `renamed`: the new version is in place
+/// anyway (only the folder's fsync failed).
+struct WriteError {
+    renamed: bool,
+    error: anyhow::Error,
 }
 
-/// Journals under `root` that were interrupted or still have a segment that
-/// isn't done, oldest first. Reads only: nothing is changed on disk. A
+fn write_record(dir: &Path, record: &Record) -> Result<(), WriteError> {
+    let before = |error: anyhow::Error| WriteError { renamed: false, error };
+    let tmp = dir.join(TMP);
+    let bytes = serde_json::to_vec_pretty(record).map_err(|e| before(e.into()))?;
+    let mut file = File::create(&tmp).map_err(|e| before(e.into()))?;
+    file.write_all(&bytes).map_err(|e| before(e.into()))?;
+    file.sync_all().map_err(|e| before(e.into()))?;
+    drop(file);
+    std::fs::rename(&tmp, dir.join(FILE)).map_err(|e| before(e.into()))?;
+    sync_dir(dir).map_err(|error| WriteError { renamed: true, error })
+}
+
+/// Journals under `root` that were interrupted, still have a segment that
+/// isn't done, or (a dictation) whose text didn't all reach the draft
+/// ([`Segment::delivered`]), oldest first. Reads only: nothing is changed on disk. A
 /// recording running in this process is listed too; skip it by id.
 pub fn unfinished(root: &Path) -> Vec<Summary> {
     let Ok(entries) = std::fs::read_dir(root) else {
@@ -505,7 +583,9 @@ pub fn unfinished(root: &Path) -> Vec<Summary> {
             record
                 .segments
                 .retain(|s| s.state != State::Open || s.frames > 0);
-            let open = !record.finished || record.segments.iter().any(|s| s.state != State::Done);
+            let open = !record.finished
+                || record.segments.iter().any(|s| s.state != State::Done)
+                || (record.kind == Kind::Dictation && record.segments.iter().any(|s| !s.delivered));
             open.then_some(Summary { dir, record })
         })
         .collect();
@@ -675,14 +755,20 @@ mod tests {
         c.append(&ramp(500, 0)).unwrap();
         c.finish().unwrap();
         c.set_state(0, State::Done).unwrap();
+        c.deliver(None).unwrap();
         // Created, nothing recorded, process died: nothing to offer.
         drop(Journal::create(root.path(), "4-empty", Kind::Dictation, serde_json::Value::Null).unwrap());
+        // A dictation finished and done whose words never reached the draft.
+        let mut e = Journal::create(root.path(), "5-undelivered", Kind::Dictation, serde_json::Value::Null).unwrap();
+        e.append(&ramp(500, 0)).unwrap();
+        e.finish().unwrap();
+        e.set_state(0, State::Done).unwrap();
         // Not a journal.
         std::fs::create_dir(root.path().join("stray")).unwrap();
 
         let found = unfinished(root.path());
         let ids: Vec<_> = found.iter().map(|s| s.record.id.as_str()).collect();
-        assert_eq!(ids, ["1-crashed", "2-waiting", "4-empty"]);
+        assert_eq!(ids, ["1-crashed", "2-waiting", "4-empty", "5-undelivered"]);
         assert_eq!(found[0].frames(), 500, "an open segment counts what its file holds");
         assert!(!found[0].record.finished);
         assert_eq!(found[1].frames(), 1_000);
@@ -723,6 +809,31 @@ mod tests {
         let all = chunks.concat();
         assert_eq!(audio.len(), all.len(), "frames recovered of {}: {:?}", all.len(), recovered.segments());
         assert_eq!(audio, all);
+    }
+
+    #[test]
+    fn journal_dir_sync_fails_memory_holds_what_the_disk_says_and_warns() {
+        let root = tempfile::tempdir().unwrap();
+        let mut j = Journal::create(root.path(), "w", Kind::Dictation, serde_json::Value::Null).unwrap();
+        j.append(&ramp(100, 0)).unwrap();
+        FAIL_DIR_SYNC.with(|n| n.set(1));
+        assert_eq!(j.cut().unwrap(), Some(0), "the cut took effect");
+        assert_eq!(j.record(), &read_record(j.dir()).unwrap());
+        assert!(j.take_warning().is_some_and(|w| w.contains("Input/output error")));
+        assert!(j.take_warning().is_none(), "once");
+        // Any other write: the new journal is held, the error returned.
+        FAIL_DIR_SYNC.with(|n| n.set(1));
+        assert!(j.set_state(0, State::Done).is_err());
+        assert_eq!(j.segment(0).unwrap().state, State::Done);
+        assert_eq!(j.record(), &read_record(j.dir()).unwrap());
+        // A write that never took effect leaves memory as it was.
+        std::fs::create_dir(j.dir().join(TMP)).unwrap();
+        assert!(j.deliver(None).is_err());
+        assert!(!j.delivered());
+        std::fs::remove_dir(j.dir().join(TMP)).unwrap();
+        j.deliver(None).unwrap();
+        let on_disk = read_record(j.dir()).unwrap();
+        assert_eq!(on_disk.segments.iter().map(|s| (s.state, s.delivered)).collect::<Vec<_>>(), [(State::Done, true), (State::Open, false)]);
     }
 
     #[test]

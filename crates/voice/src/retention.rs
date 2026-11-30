@@ -18,6 +18,10 @@
 //! - no segment is [`State::Kept`] ([`Keep::KeptSegment`]: audio Zend could not
 //!   transcribe and promised to keep) and every segment is [`State::Done`]
 //!   ([`Keep::NotDone`]: open, pending, codex and local still wait for text);
+//! - every segment's text reached the draft
+//!   ([`Segment::delivered`](crate::journal::Segment::delivered),
+//!   [`Keep::Undelivered`]: a crash before the words were inserted leaves
+//!   them to be offered again, so they wait for that or for a discard);
 //! - the newest of the journal's creation time and the modification time of
 //!   every file in it is older than the keep time ([`Keep::TooNew`]; a clock
 //!   that went backwards also keeps it);
@@ -56,6 +60,8 @@ pub enum Keep {
     Unfinished,
     KeptSegment,
     NotDone,
+    /// Transcribed, but its words never reached the draft.
+    Undelivered,
     TooNew,
     Foreign,
     /// Reading or deleting failed part-way; what is left is left.
@@ -147,6 +153,9 @@ fn judge(dir: &Path, now: SystemTime, keep: Duration) -> Result<(), Keep> {
     }
     if record.segments.iter().any(|s| s.state != State::Done) {
         return Err(Keep::NotDone);
+    }
+    if record.segments.iter().any(|s| !s.delivered) {
+        return Err(Keep::Undelivered);
     }
     let files = contents(dir)?;
     let created = UNIX_EPOCH + Duration::from_millis(record.created_at);
@@ -259,6 +268,10 @@ mod tests {
                 j.set_state(s.index, state).unwrap();
             }
         }
+        // A complete dictation's words are in the draft.
+        if finished && state == State::Done {
+            j.deliver(None).unwrap();
+        }
         j.dir().to_owned()
     }
 
@@ -333,6 +346,7 @@ mod tests {
         j.finish().unwrap();
         j.set_state(0, State::Done).unwrap();
         j.set_state(1, State::Kept).unwrap();
+        j.deliver(Some(&[0])).unwrap();
         let dir = j.dir().to_owned();
         drop(j);
         let report = sweep(root.path(), after(days(400)), KEEP);
@@ -389,7 +403,49 @@ mod tests {
         assert_eq!(offered, vec![dir.clone()], "offered at the next start");
         let report = sweep(root.path(), after(days(8)), KEEP);
         assert!(report.deleted.is_empty(), "deleted before its words were delivered");
+        assert_eq!(report.kept, vec![(dir.clone(), Keep::Undelivered)]);
         assert!(dir.join("seg-0000.pcm").exists() && dir.join(JOURNAL).exists());
+        // Never, however old.
+        assert!(sweep(root.path(), after(days(400)), KEEP).deleted.is_empty());
+    }
+
+    #[test]
+    fn retention_deletes_a_delivered_dictation_a_week_later_and_nothing_offers_it() {
+        let root = tempfile::tempdir().unwrap();
+        let mut j = Journal::create(root.path(), "a", Kind::Dictation, serde_json::Value::Null).unwrap();
+        j.append(&[1, 2, 3, 4]).unwrap();
+        j.cut().unwrap();
+        j.append(&[5, 6]).unwrap();
+        j.finish().unwrap();
+        j.set_state(0, State::Done).unwrap();
+        j.set_state(1, State::Done).unwrap();
+        // Half in the draft: still offered, still kept.
+        j.deliver(Some(&[1])).unwrap();
+        let dir = j.dir().to_owned();
+        assert_eq!(long::recoverable(root.path()).len(), 1);
+        assert_eq!(sweep(root.path(), after(days(8)), KEEP).kept, vec![(dir.clone(), Keep::Undelivered)]);
+        j.deliver(None).unwrap();
+        drop(j);
+        assert!(long::recoverable(root.path()).is_empty());
+        assert_eq!(sweep(root.path(), after(days(6)), KEEP).kept, vec![(dir.clone(), Keep::TooNew)]);
+        assert_eq!(sweep(root.path(), after(days(8)), KEEP).deleted, vec![dir]);
+    }
+
+    #[test]
+    fn retention_reads_a_journal_from_before_delivered_as_not_delivered() {
+        // journal.json as 151cf240 wrote it: no `delivered`.
+        let root = tempfile::tempdir().unwrap();
+        let dir = journal(root.path(), "a", Kind::Dictation, true, State::Done);
+        let mut value: serde_json::Value = serde_json::from_slice(&fs::read(dir.join(JOURNAL)).unwrap()).unwrap();
+        for s in value["segments"].as_array_mut().unwrap() {
+            s.as_object_mut().unwrap().remove("delivered");
+        }
+        fs::write(dir.join(JOURNAL), serde_json::to_vec(&value).unwrap()).unwrap();
+        let j = Journal::open(&dir).unwrap();
+        assert!(!j.delivered());
+        drop(j);
+        assert_eq!(long::recoverable(root.path()).len(), 1);
+        assert_eq!(sweep(root.path(), after(days(8)), KEEP).kept, vec![(dir, Keep::Undelivered)]);
     }
 
     #[test]

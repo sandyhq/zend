@@ -221,6 +221,7 @@ impl Queue {
             cancel: cancel.clone(),
             health: Health::Up,
             todo: BTreeSet::new(),
+            failed: BTreeSet::new(),
             finished: false,
             settled: false,
         };
@@ -270,6 +271,10 @@ struct Worker {
     cancel: Arc<AtomicBool>,
     health: Health,
     todo: BTreeSet<u32>,
+    /// Segments the journal couldn't be read or written for: not
+    /// transcribed on disk whatever their state says. Counted as kept, and
+    /// tried again by a retry.
+    failed: BTreeSet<u32>,
     finished: bool,
     /// Settled was told for the work so far.
     settled: bool,
@@ -299,16 +304,24 @@ impl Worker {
                 if self.health == Health::Off || matches!(self.health, Health::Down { .. }) {
                     self.health = Health::Up;
                 }
-                let kept: Vec<u32> = lock(&self.journal)
-                    .segments()
-                    .iter()
-                    .filter(|s| s.state == State::Kept)
-                    .map(|s| s.index)
-                    .collect();
+                let kept = self.kept();
                 self.todo.extend(kept);
                 self.settled = false;
             }
         }
+    }
+
+    /// Segments not transcribed for good: kept in the journal, or failed to
+    /// be recorded there.
+    fn kept(&self) -> BTreeSet<u32> {
+        let mut kept: BTreeSet<u32> = lock(&self.journal)
+            .segments()
+            .iter()
+            .filter(|s| s.state == State::Kept)
+            .map(|s| s.index)
+            .collect();
+        kept.extend(&self.failed);
+        kept
     }
 
     fn run(&mut self, rx: mpsc::Receiver<Work>) {
@@ -321,16 +334,23 @@ impl Worker {
                 self.take(work);
             }
             if let Some(index) = self.todo.pop_first() {
-                if let Err(e) = self.segment(index) {
-                    // The journal could not be read or written: nothing is
-                    // marked, so the segment stays where it was for recovery.
-                    (self.sink)(Event::Kept { index, error: format!("{e:#}") });
+                match self.segment(index) {
+                    Ok(()) => {
+                        self.failed.remove(&index);
+                    }
+                    Err(e) => {
+                        // The journal could not be read or written: the
+                        // segment stays where it was on disk for recovery,
+                        // counts as kept and a retry tries it again.
+                        self.failed.insert(index);
+                        (self.sink)(Event::Kept { index, error: format!("{e:#}") });
+                    }
                 }
                 continue;
             }
             if self.finished && !self.settled {
                 self.settled = true;
-                let kept = lock(&self.journal).segments().iter().filter(|s| s.state == State::Kept).count();
+                let kept = self.kept().len();
                 (self.sink)(Event::Settled { kept: kept as u32 });
             }
             if !open {
