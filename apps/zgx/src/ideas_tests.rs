@@ -10,7 +10,7 @@ use std::{
     rc::Rc,
     sync::{
         Mutex,
-        atomic::{AtomicU32, AtomicUsize},
+        atomic::AtomicUsize,
         mpsc,
     },
     time::{Duration, Instant},
@@ -269,11 +269,13 @@ fn a_microphone_that_cant_be_used_saves_nothing_and_says_why() {
 #[test]
 fn discarding_a_recording_keeps_nothing() {
     let tmp = tempfile::tempdir().unwrap();
-    let (p, _fake) = parts(tmp.path(), Ok((vec![0.1; 16_000], 16_000)), true);
+    let (p, fake) = parts(tmp.path(), Ok((vec![0.1; 16_000], 16_000)), true);
     let mut service = Service::new(p);
     service.record_start(None).unwrap();
     until(&mut service, "recording", |s| phase(s) == "recording");
     service.record_cancel();
+    // (The fake transcriber is in the middle of a request: let it end.)
+    drop(fake);
     std::thread::sleep(Duration::from_millis(30));
     service.poll();
     assert_eq!(phase(&service), "idle");
@@ -645,7 +647,7 @@ fn speech(i: usize) -> f32 {
 fn a_memo_killed_mid_recording_is_recovered_with_its_audio_and_transcribed() {
     let tmp = tempfile::tempdir().unwrap();
     let heard = Arc::new(AtomicUsize::new(0));
-    let (mut p, _fake) = parts(tmp.path(), Ok((Vec::new(), 16_000)), true);
+    let (mut p, fake) = parts(tmp.path(), Ok((Vec::new(), 16_000)), true);
     p.source = {
         let heard = heard.clone();
         Arc::new(move |_device| {
@@ -660,6 +662,8 @@ fn a_memo_killed_mid_recording_is_recovered_with_its_audio_and_transcribed() {
     // Killed: no Stop, no save. (What the journal holds is all there is.)
     assert_eq!(files(tmp.path()), 0, "no memo yet");
     drop(service);
+    // (The fake transcriber is in the middle of the last segment: let it end.)
+    drop(fake);
     released(tmp.path());
     assert_eq!(journals(tmp.path()), 1);
 
