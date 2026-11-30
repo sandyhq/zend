@@ -4,7 +4,11 @@ Changes of this fork (sandyhq/zend), newest first. Upstream changes are in the g
 
 ## 2026-11-30
 
+### Added
+- Long voice recordings (plan `voice-recording`, ADR 0008): `zend_voice::long` records up to 30 minutes (warning at 25) into a journal on disk as it is heard (lock-free ring buffer, writer thread, fsync every second, recovery of every whole frame after a crash), cuts it into parts at pauses and transcribes each with Codex `gpt-transcribe` through the Codex or pi ChatGPT login (read only), falling back to Parakeet and then keeping the audio for Retry; text in recording order (`crates/voice/src/{codex,journal,ring,segment,recorder,queue,long}.rs`). Complete dictation audio is deleted after 7 days, never a part not yet transcribed (`crates/voice/src/retention.rs`).
+
 ### Changed
+- Composer dictation records through the long session (G4): a tap locks the recording (hold still talks), a locked recording survives blur, each part's words land at the dictation point as one undo step each, the recording bar shows done / waiting / local / kept parts with Retry, an unfinished recording is offered at the next start (insert or discard), Settings → Voice shows Codex with the Parakeet fallback and the login state; the 60-second cap is gone (`apps/zgx/src/dictation.rs`, `apps/zgx/ui/screens/chat/dictation.luau`, `apps/zgx/ui/ds/composer.luau`, `apps/zgx/ui/screens/settings/voice.luau`).
 - Ideas voice memos record through the voice crate's long session (plan `voice-recording`, G5): up to 30 minutes (a warning at 25), the sound goes to a journal on disk as it is heard, the words appear on the page while it records (Codex login first, else Parakeet, else the audio is kept), the memo's WAV (16 kHz) is built from the journal at Stop, and a memo killed mid-recording is recovered with its audio at the next start (`apps/zgx/src/ideas.rs`, `apps/zgx/src/ideas/take.rs`, `apps/zgx/ui/screens/ideas`).
 
 ## 2026-11-28
