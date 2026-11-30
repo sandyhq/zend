@@ -278,7 +278,8 @@ fn discarding_a_recording_keeps_nothing() {
     service.poll();
     assert_eq!(phase(&service), "idle");
     assert_eq!(files(tmp.path()), 0);
-    assert_eq!(journals(tmp.path()), 0, "its journal goes too");
+    let left: Vec<String> = std::fs::read_dir(tmp.path().join("recordings")).unwrap().flatten().map(|e| format!("{:?} {:?}", e.path(), std::fs::read_dir(e.path()).map(|d| d.flatten().map(|f| f.file_name()).collect::<Vec<_>>()))).collect();
+    assert_eq!(journals(tmp.path()), 0, "its journal goes too: {left:?}");
 }
 
 /// The shell's fixture with Ideas & Intents answered by `service`.
