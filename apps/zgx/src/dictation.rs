@@ -771,6 +771,15 @@ pub(crate) fn levels_value(levels: &[f32]) -> Value {
 /// `dictation.call { op, … }` and `dictation.guard`, for the window's scripts;
 /// what's happening in the shared `dictation`.
 pub fn install(cx: &mut WindowContext, host: &ScriptHost) {
+    // Complete dictation audio older than 7 days goes (zend_voice::retention:
+    // never a kept segment, an unfinished recording or a memo). Once per
+    // process, for its whole life: at start and every 6 hours.
+    static RETENTION: std::sync::Once = std::sync::Once::new();
+    RETENTION.call_once(|| {
+        if let Some(data) = crate::engine::data_dir() {
+            std::mem::forget(zend_voice::retention::start(&data.join(ROOT)));
+        }
+    });
     let (wake, mut work) = zgx::task::latest::<()>();
     let me = attach(host, cx.ui.downgrade(), Parts::real(), move || {
         let _ = wake.send(());
