@@ -426,7 +426,7 @@ local function notices(s: any)
 	if s.warning and not told.warning then
 		told.warning = true
 		toast.show {
-			title = ui.t("chat.dictation.warning_title", { minutes = math.max(1, math.floor(s.warning / 60 + 0.5)) }):get(),
+			title = ui.t("chat.dictation.warning_title", { n = math.max(1, math.floor(s.warning / 60 + 0.5)) }):get(),
 			body = ui.t("chat.dictation.warning_body"):get(), tone = "warning",
 		}
 	end
@@ -446,7 +446,7 @@ local function notices(s: any)
 	if s.phase == "kept" and kept > told.kept then
 		told.kept = kept
 		toast.show {
-			title = ui.t("chat.dictation.kept_title", { count = kept }):get(), body = s.kept_error, tone = "warning",
+			title = ui.t("chat.dictation.kept_title", { n = kept }):get(), body = s.kept_error, tone = "warning",
 			action = { label = ui.t("chat.dictation.retry"):get(), run = "dictation.retry" },
 		}
 	elseif kept < told.kept then
@@ -460,8 +460,8 @@ local function detail(): string
 	local g = s.segments
 	if not (s.locked and g) then return "" end
 	local parts = { ui.t("chat.dictation.segments", { done = g.done or 0, waiting = g.waiting or 0 }):get() }
-	if (g["local"] or 0) > 0 then table.insert(parts, ui.t("chat.dictation.local", { count = g["local"] }):get()) end
-	if (g.kept or 0) > 0 then table.insert(parts, ui.t("chat.dictation.kept", { count = g.kept }):get()) end
+	if (g["local"] or 0) > 0 then table.insert(parts, ui.t("chat.dictation.local", { n = g["local"] }):get()) end
+	if (g.kept or 0) > 0 then table.insert(parts, ui.t("chat.dictation.kept", { n = g.kept }):get()) end
 	if s.warning and s.phase == "listening" then
 		local left = math.max(0, (s.limit or 1800) - (s.seconds or 0))
 		table.insert(parts, ui.t("chat.dictation.left", { time = length(left) }):get())
@@ -518,7 +518,7 @@ function M.bind(value: any, key: () -> string, blocked: () -> boolean, id: strin
 			body = function(): string
 				local o = offered:get()
 				local r = if o then o.recording else {}
-				return ui.t("chat.dictation.recover_body", { length = length(r.left_seconds or r.seconds), count = r.segments or 0 }):get()
+				return ui.t("chat.dictation.recover_body", { length = length(r.left_seconds or r.seconds), n = r.segments or 0 }):get()
 			end,
 			confirm = { label = ui.t("chat.dictation.recover_insert"), on_click = recover },
 			aside = { label = ui.t("chat.dictation.recover_discard"), on_click = discard_offered },
