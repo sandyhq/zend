@@ -26,6 +26,18 @@ ui.command { id = "levels", run = function() D.levels:set({ 1, 0.5, 0 }) end }
 ui.command { id = "starting", run = function() D.state:set({ serial = serial, phase = "starting", target = "main" }) end }
 ui.command { id = "finalizing", run = function() D.state:set({ serial = serial, phase = "finalizing", target = "main" }) end }
 ui.command { id = "fail", run = function() D.state:set({ serial = serial, phase = "failed", error = "Unavailable" }) end }
+-- What the host says, as strings the test reads.
+local seen = {
+	phase = ui.state("dictation_phase", ""), ended = ui.state("dictation_ended", ""),
+	warning = ui.state("dictation_warning", ""), seconds = ui.state("dictation_seconds", ""),
+}
+ui.effect(function()
+	local s = D.state:get()
+	seen.phase:set(tostring(s.phase or ""))
+	seen.ended:set(tostring(s.ended or ""))
+	seen.warning:set(if s.warning then tostring(s.warning) else "")
+	seen.seconds:set(if s.seconds then tostring(s.seconds) else "")
+end)
 return ui.column {
 	w_full = true, h_full = true, justify = "end", p = "$space.4",
 	ds.Composer {

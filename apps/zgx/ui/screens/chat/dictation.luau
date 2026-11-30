@@ -155,7 +155,8 @@ local function insert(l: any, b: any, item: any): boolean
 	end
 	if l.origin > at then l.origin += n end
 	l.ends[item.index] = at + n
-	l.text = b.value:peek()
+	-- (The draft's state hears of the paste after this: what it will say.)
+	l.text = string.sub(l.text, 1, at) .. text .. string.sub(l.text, at + 1)
 	-- The person's selection moves with the text.
 	local function moved(x: number?): number
 		if x == nil then return at + n end
