@@ -386,7 +386,7 @@ impl Journal {
     pub fn finish(&mut self) -> Result<Option<u32>> {
         let mut record = self.record.clone();
         let mut closed = None;
-        if let Some(mut file) = self.open.take() {
+        if let Some(file) = self.open.take() {
             file.sync_data()?;
             let last = record.segments.last_mut().expect("an open segment");
             if self.open_frames == 0 {

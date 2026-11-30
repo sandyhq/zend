@@ -140,6 +140,7 @@ impl Source for RingSource {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use cpal::Sample;
 
     #[test]
     fn ring_downmixes_every_format_and_counts_what_overflows() {
