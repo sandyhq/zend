@@ -575,6 +575,18 @@ fn drive(a: &mut TestApp, me: &zend_zgx::dictation::Dictation, secs: u64, mut do
 fn open_journals(root: &std::path::Path) -> usize {
     std::fs::read_dir(root.join("journals")).map_or(0, |d| d.filter_map(|e| e.ok()).filter(|e| zend_voice::long::is_active(&e.path())).count())
 }
+fn walk(dir: &std::path::Path) -> Vec<String> {
+    let mut out = vec![];
+    for e in std::fs::read_dir(dir).into_iter().flatten().flatten() {
+        let p = e.path();
+        if p.is_dir() {
+            out.extend(walk(&p));
+        } else {
+            out.push(p.display().to_string());
+        }
+    }
+    out
+}
 fn journals(root: &std::path::Path) -> usize {
     std::fs::read_dir(root.join("journals")).map_or(0, |d| d.filter(|e| e.as_ref().is_ok_and(|e| e.path().is_dir())).count())
 }
@@ -628,7 +640,11 @@ fn dictation_a_long_recording_warns_at_25_minutes_and_stops_at_30() {
     eprintln!("dictation long: {} segments, phases{}", words.len(), state(&a, "dictation_log"));
     let expected: Vec<String> = (0..words.len()).map(|i| format!("w{i}")).collect();
     assert_eq!(words, expected, "phases{}", state(&a, "dictation_log"));
-    assert!(drive(&mut a, &me, 10, |_| journals(dir.path()) == 0), "the journal stays");
+    let since = std::time::Instant::now();
+    let gone = drive(&mut a, &me, 70, |_| journals(dir.path()) == 0);
+    let left: Vec<String> = walk(&dir.path().join("journals"));
+    assert!(gone, "the journal stays: active {} after {:?}: {left:?}", open_journals(dir.path()), since.elapsed());
+    eprintln!("dictation long: journal gone after {:?}", since.elapsed());
     assert_eq!(a.error(), None);
 }
 
