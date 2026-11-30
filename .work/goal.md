@@ -25,7 +25,7 @@ Plan and decisions: zend-home-repo `plans/voice-recording/` (proposal.md, design
 - [x] 3. G3: transcription queue with retry and fallbacks, the long-recording session that joins capture, journal, segmenter and queue (30 min cap, 25 min warning), the 30-minute and SIGKILL tests — doer: child
 - [ ] 4. G4: composer dictation on the long session (tap to lock, live segments, undo steps, recording bar, recovery prompt, test microphone, Settings → Voice) — doer: child
 - [ ] 5. G5: Ideas memos on the journal, live transcript, crash recovery — doer: child
-- [ ] 6. G6: retention sweep at start and every 6 h — doer: child
+- [x] 6. G6: retention sweep at start and every 6 h — doer: child
 - [ ] 7. Docs: CHANGELOG.md, docs/features.md, docs/reference/desktop-dictation.md, an ADR for the endpoint and the journal — doer: self
 - [ ] 8. Whole workspace and apps/zgx test runs compared with the main baseline — doer: child
 - [ ] 9. Review round (GPT-6.2 Sol, the code was written by Claude) — doer: child
