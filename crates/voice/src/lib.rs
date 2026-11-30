@@ -19,7 +19,9 @@ use std::{
 
 pub mod codex;
 pub mod journal;
+pub mod long;
 mod play;
+pub mod queue;
 pub mod recorder;
 mod resample;
 pub mod ring;
