@@ -54,4 +54,6 @@ return ui.column {
 		effort = ui.state("dictation_effort", nil :: string?), harnesses = {}, models = {},
 		dictation = dictation, value = value, on_send = send,
 	},
+	-- What's said for a moment (the 25- and 30-minute notices), as the shell has it.
+	ds.toast.Host {},
 }
