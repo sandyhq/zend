@@ -17,6 +17,7 @@ use std::{
     },
 };
 
+pub mod codex;
 mod play;
 mod resample;
 pub use play::Playback;
