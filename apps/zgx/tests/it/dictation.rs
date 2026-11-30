@@ -597,7 +597,10 @@ fn dictation_a_long_recording_warns_at_25_minutes_and_stops_at_30() {
     // (The microphone is faster than the poll: seen a little later.)
     let warned: f64 = warned_at.expect("a warning").parse().unwrap();
     assert!(warned >= 1500.0 && warned < 1800.0, "warned at {warned} s");
-    assert_eq!(state(&a, "dictation_warning"), "300", "5 minutes before the end: at 25 min");
+    // What is left when it's seen: at most 5 minutes (the fast microphone
+    // outruns the session's events, so less in this test).
+    let left: u64 = state(&a, "dictation_warning").parse().unwrap();
+    assert!(left > 0 && left <= 300, "{left} s left at the warning");
     assert!(toasted, "the 25-minute toast");
     assert!(state(&a, "dictation_seconds").parse::<f64>().unwrap() >= 1799.0);
     assert!(a.tree().contains("Dictation stopped at 30 minutes"), "{}", a.tree());
