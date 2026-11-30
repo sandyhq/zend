@@ -27,7 +27,7 @@ Plan and decisions: zend-home-repo `plans/voice-recording/` (proposal.md, design
 - [x] 5. G5: Ideas memos on the journal, live transcript, crash recovery — doer: child
 - [x] 6. G6: retention sweep at start and every 6 h — doer: child
 - [x] 7. Docs: CHANGELOG.md, docs/features.md, docs/reference/desktop-dictation.md, an ADR for the endpoint and the journal — doer: self
-- [ ] 8. Whole workspace and apps/zgx test runs compared with the main baseline — doer: child
+- [x] 8. Whole workspace and apps/zgx test runs compared with the main baseline — doer: child
 - [ ] 9. Review round (GPT-6.2 Sol, the code was written by Claude) — doer: child
 - [ ] 10. Stage an installable build and a switch script for the owner — doer: self
 
