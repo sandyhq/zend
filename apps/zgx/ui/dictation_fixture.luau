@@ -26,6 +26,27 @@ ui.command { id = "levels", run = function() D.levels:set({ 1, 0.5, 0 }) end }
 ui.command { id = "starting", run = function() D.state:set({ serial = serial, phase = "starting", target = "main" }) end }
 ui.command { id = "finalizing", run = function() D.state:set({ serial = serial, phase = "finalizing", target = "main" }) end }
 ui.command { id = "fail", run = function() D.state:set({ serial = serial, phase = "failed", error = "Unavailable" }) end }
+-- What the host says, as strings the test reads.
+local seen = {
+	phase = ui.state("dictation_phase", ""), ended = ui.state("dictation_ended", ""),
+	warning = ui.state("dictation_warning", ""), seconds = ui.state("dictation_seconds", ""),
+	log = ui.state("dictation_log", ""), most = ui.state("dictation_most_seconds", 0),
+}
+local last = ""
+ui.effect(function()
+	local s = D.state:get()
+	seen.phase:set(tostring(s.phase or ""))
+	seen.ended:set(tostring(s.ended or ""))
+	seen.warning:set(if s.warning then tostring(s.warning) else "")
+	seen.seconds:set(if s.seconds then tostring(s.seconds) else "")
+	if s.seconds and s.seconds > seen.most:peek() then seen.most:set(s.seconds) end
+	-- Each serial's phases, in turn.
+	local now = `{s.serial}:{s.phase}{if s.locked then "*" else ""}{if s.ended then "/" .. s.ended else ""}`
+	if now ~= last then
+		last = now
+		seen.log:set(seen.log:peek() .. " " .. now)
+	end
+end)
 return ui.column {
 	w_full = true, h_full = true, justify = "end", p = "$space.4",
 	ds.Composer {
@@ -34,4 +55,6 @@ return ui.column {
 		effort = ui.state("dictation_effort", nil :: string?), harnesses = {}, models = {},
 		dictation = dictation, value = value, on_send = send,
 	},
+	-- What's said for a moment (the 25- and 30-minute notices), as the shell has it.
+	ds.toast.Host {},
 }

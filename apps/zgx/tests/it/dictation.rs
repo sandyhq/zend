@@ -4,7 +4,16 @@ use std::{cell::RefCell, path::PathBuf, rc::Rc};
 use zgx_script::{ScriptHost, Value, testing::TestApp};
 type Heard = Rc<RefCell<Vec<Json>>>;
 /// `dictation.call` as the host answers it, heard and never opening a microphone.
-fn played(host: &ScriptHost, installed: bool) -> Heard {
+/// What the played host answers: an unfinished recording at the next start,
+/// the Codex login.
+#[derive(Clone, Copy, Default)]
+struct Play {
+    installed: bool,
+    recover: bool,
+    logged_in: bool,
+}
+fn played(host: &ScriptHost, play: Play) -> Heard {
+    let installed = play.installed;
     let heard: Heard = Rc::default();
     let said = heard.clone();
     let shared = host.shared("dictation", Value::from_json(r#"{"phase":"idle"}"#).unwrap());
@@ -14,8 +23,19 @@ fn played(host: &ScriptHost, installed: bool) -> Heard {
         said.borrow_mut().push(args.clone());
         let state = |s: Json| shared.set(Value::from_json(&s.to_string()).unwrap());
         let answer = match args["op"].as_str() {
+            Some("start") if play.recover && args["fresh"] != true => json!({"phase":"recover", "recording":
+                {"id":"r1", "created_at":1_800_000_000u64, "seconds":95, "left_seconds":65, "segments":3, "target":"main", "key":"one"}}),
             Some("start") => {
                 let s = json!({"phase":"starting", "serial":1, "target":args["target"], "hold":args["hold"]});
+                state(s.clone());
+                s
+            }
+            Some("lock") => {
+                state(json!({"phase":"listening", "serial":1, "locked":true, "target":"main"}));
+                Json::Null
+            }
+            Some("recover") => {
+                let s = json!({"phase":"finalizing", "serial":2, "locked":true, "recovering":true, "target":"main"});
                 state(s.clone());
                 s
             }
@@ -35,7 +55,9 @@ fn played(host: &ScriptHost, installed: bool) -> Heard {
                 installed.set(false);
                 Json::Null
             }
-            Some("status") => json!({"installed":installed.get(), "size":670000000}),
+            Some("status") => json!({"installed":installed.get(), "size":670000000, "service":"codex",
+                "login": if play.logged_in { json!({"state":"in", "source":"codex", "expires":1_800_000_000u64}) }
+                    else { json!({"state":"out", "hint":"Logged out: run `codex login`"}) }}),
             Some("inputs") => json!([{"id":"usb", "name":"USB microphone"}]),
             _ => Json::Null,
         };
@@ -44,12 +66,15 @@ fn played(host: &ScriptHost, installed: bool) -> Heard {
     heard
 }
 fn at(fixture: &str, installed: bool) -> (TestApp, Heard) {
+    at_with(fixture, Play { installed, ..Play::default() })
+}
+fn at_with(fixture: &str, play: Play) -> (TestApp, Heard) {
     let fixture = fixture.to_string();
     let heard: Rc<RefCell<Option<Heard>>> = Rc::default();
     let keep = heard.clone();
     let mut app = TestApp::new(move |r| {
         let host = ScriptHost::new(r, PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("ui").join(&fixture));
-        *keep.borrow_mut() = Some(played(&host, installed));
+        *keep.borrow_mut() = Some(played(&host, play));
         host.action("dictation.guard", |_| {});
         host
     });
@@ -215,10 +240,15 @@ fn dictation_holds_from_the_shortcut_and_a_repeat_starts_nothing() {
     assert!(a.host.run_command("shell.dictate"));
     a.frames(3);
     assert_eq!(ops(&heard, "start"), 1, "key repeat must not start another session");
-    // Letting go at once is a tap: nothing is transcribed.
+    // Letting go at once is a tap: the recording goes on, locked.
     zgx::input::set_held_modifiers(&a.ui.runtime, zgx::input::Modifiers::default());
-    assert!(a.wait_until(|_| ops(&heard, "cancel") >= 1));
-    assert_eq!(ops(&heard, "stop"), 0);
+    assert!(a.wait_until(|_| ops(&heard, "lock") >= 1));
+    a.frames(3);
+    assert_eq!(ops(&heard, "stop") + ops(&heard, "cancel"), 0);
+    // The shortcut again stops it; it starts nothing.
+    assert!(a.host.run_command("shell.dictate"));
+    assert!(a.wait_until(|_| ops(&heard, "stop") == 1));
+    assert_eq!(ops(&heard, "start"), 1);
     assert_eq!(a.error(), None);
 }
 #[test]
@@ -231,6 +261,9 @@ fn dictation_stops_when_the_microphone_is_released_outside_it() {
     a.ui.dispatch(zgx::input::InputEvent::PointerDown { x, y, button: zgx::input::PointerButton::Primary });
     assert!(a.wait_until(|_| ops(&heard, "start") == 1));
     assert_eq!(heard.borrow().iter().find(|o| o["op"] == "start").unwrap()["target"], "main");
+    // Held past a tap (a tap locks).
+    std::thread::sleep(std::time::Duration::from_millis(350));
+    a.frames(2);
     a.ui.dispatch(zgx::input::InputEvent::PointerMove { x: 500., y: 50. });
     a.ui.dispatch(zgx::input::InputEvent::PointerUp { x: 500., y: 50., button: zgx::input::PointerButton::Primary });
     assert!(a.wait_until(|_| ops(&heard, "cancel") + ops(&heard, "stop") >= 1), "release outside stops capture");
@@ -342,5 +375,303 @@ fn dictation_waveform_follows_levels_with_no_script_between_slots() {
     let breath = a.calls() - calls;
     assert!(breath <= 2, "the breath calls scripts: {breath}");
     eprintln!("voice waveform: 30 frames finalizing {sweep} calls, 30 frames starting {breath} calls (the clock)");
+    assert_eq!(a.error(), None);
+}
+
+/// A tap on the microphone: down and up at once.
+fn tap(a: &mut TestApp) {
+    let b = a.bounds("#dictation-microphone");
+    let (x, y) = (b.x + b.width / 2., b.y + b.height / 2.);
+    a.ui.dispatch(zgx::input::InputEvent::PointerDown { x, y, button: zgx::input::PointerButton::Primary });
+    a.ui.dispatch(zgx::input::InputEvent::PointerUp { x, y, button: zgx::input::PointerButton::Primary });
+    a.frames(2);
+}
+/// The words of a recording so far, as the host hands them over.
+fn texts(a: &TestApp, serial: u64, items: &[(u32, &str)]) {
+    let items: Vec<Json> = items.iter().map(|(i, t)| json!({"index":i, "text":t})).collect();
+    let value = json!({"serial":serial, "items":items});
+    a.host.shared("dictation_texts", Value::Nil).set(Value::from_json(&value.to_string()).unwrap());
+    a.frames(5);
+}
+fn draft(a: &mut TestApp) -> String {
+    a.frames(3);
+    state(a, "dictation_draft")
+}
+
+#[test]
+fn dictation_a_tap_locks_the_recording_and_another_tap_stops_it() {
+    let (mut a, heard) = at("dictation_fixture.luau", true);
+    a.click("role:textbox \"Message\"");
+    a.frames(2);
+    tap(&mut a);
+    assert!(a.wait_until(|_| ops(&heard, "lock") == 1), "{:?}", heard.borrow());
+    a.frames(5);
+    assert_eq!(ops(&heard, "cancel") + ops(&heard, "stop"), 0, "a tap no longer cancels");
+    assert!(a.find("role:button \"Stop dictation\"").is_some(), "{}", a.tree());
+    tap(&mut a);
+    assert!(a.wait_until(|_| ops(&heard, "stop") == 1));
+    assert_eq!(ops(&heard, "start"), 1, "the second tap stops, it starts nothing");
+    assert_eq!(a.error(), None);
+}
+
+#[test]
+fn dictation_blur_keeps_a_locked_recording_and_segments_land_in_order_as_undo_steps() {
+    let (mut a, heard) = at("dictation_fixture.luau", true);
+    a.click("role:textbox \"Message\"");
+    a.type_text("role:textbox \"Message\"", "start end");
+    a.frames(3);
+    a.ui.focused_editor().unwrap().set_selection(6, 6);
+    a.frames(2);
+    tap(&mut a);
+    assert!(a.wait_until(|_| ops(&heard, "lock") == 1));
+    // Leaving the draft: the recording goes on.
+    a.click("role:button \"Model\"");
+    a.frames(5);
+    assert_eq!(ops(&heard, "cancel") + ops(&heard, "stop"), 0, "blur ends a locked recording");
+    texts(&a, 1, &[(0, "one")]);
+    assert_eq!(draft(&mut a), "start one end");
+    // The person writes on at the end; the dictation point stays.
+    a.click("role:textbox \"Message\"");
+    let editor = a.ui.focused_editor().unwrap();
+    editor.set_selection(13, 13);
+    editor.paste(" more");
+    assert_eq!(draft(&mut a), "start one end more");
+    texts(&a, 1, &[(0, "one"), (1, "two")]);
+    assert_eq!(draft(&mut a), "start one two end more");
+    // Out of order: each after the one before it.
+    texts(&a, 1, &[(0, "one"), (1, "two"), (3, "four")]);
+    texts(&a, 1, &[(0, "one"), (1, "two"), (3, "four"), (2, "three")]);
+    assert_eq!(draft(&mut a), "start one two three four end more");
+    assert_eq!(ops(&heard, "inserted"), 4);
+    // Each segment its own undo step.
+    a.click("role:textbox \"Message\"");
+    a.keys("cmd+z");
+    assert_eq!(draft(&mut a), "start one two four end more");
+    a.keys("cmd+z");
+    assert_eq!(draft(&mut a), "start one two end more");
+    assert_eq!(a.error(), None);
+}
+
+#[test]
+fn dictation_an_unfinished_recording_is_offered_at_the_next_start() {
+    // Transcribe and insert: at the caret, as its words come.
+    let (mut a, heard) = at_with("dictation_fixture.luau", Play { installed: true, recover: true, ..Play::default() });
+    a.click("role:textbox \"Message\"");
+    a.type_text("role:textbox \"Message\"", "draft");
+    a.frames(3);
+    tap(&mut a);
+    assert!(a.wait_until(|a| a.tree().contains("An unfinished dictation")), "{}", a.tree());
+    assert!(a.tree().contains("1:05 of recording (3 segments)"), "{}", a.tree());
+    a.click("role:button \"Transcribe and insert\"");
+    assert!(a.wait_until(|_| ops(&heard, "recover") == 1));
+    assert_eq!(heard.borrow().iter().find(|o| o["op"] == "recover").unwrap()["id"], "r1");
+    texts(&a, 2, &[(0, "kept words")]);
+    assert_eq!(draft(&mut a), "draft kept words");
+    // Discard: its journal goes.
+    let (mut a, heard) = at_with("dictation_fixture.luau", Play { installed: true, recover: true, ..Play::default() });
+    a.click("role:textbox \"Message\"");
+    tap(&mut a);
+    assert!(a.wait_until(|a| a.tree().contains("An unfinished dictation")));
+    a.click("role:button \"Discard\"");
+    assert!(a.wait_until(|_| ops(&heard, "discard") == 1));
+    assert_eq!(heard.borrow().iter().find(|o| o["op"] == "discard").unwrap()["id"], "r1");
+    // Later: not again this run, the next start records.
+    let (mut a, heard) = at_with("dictation_fixture.luau", Play { installed: true, recover: true, ..Play::default() });
+    a.click("role:textbox \"Message\"");
+    tap(&mut a);
+    assert!(a.wait_until(|a| a.tree().contains("An unfinished dictation")));
+    a.click("role:button \"Later\"");
+    a.frames(30);
+    a.click("role:textbox \"Message\"");
+    tap(&mut a);
+    assert!(a.wait_until(|_| ops(&heard, "lock") == 1), "{:?}", heard.borrow());
+    assert_eq!(heard.borrow().iter().filter(|o| o["op"] == "start").last().unwrap()["fresh"], true);
+    assert_eq!(ops(&heard, "discard") + ops(&heard, "recover"), 0);
+    assert_eq!(a.error(), None);
+}
+
+#[test]
+fn dictation_settings_voice_shows_the_service_and_the_codex_login() {
+    let (mut a, heard) = at_with("voice_fixture.luau", Play { installed: true, logged_in: true, ..Play::default() });
+    assert!(a.wait_until(|_| ops(&heard, "status") >= 1));
+    a.frames(5);
+    let tree = a.tree();
+    assert!(tree.contains("Codex (ChatGPT login), falls back to Parakeet on this device"), "{tree}");
+    // 1 800 000 000: 2027-01-15 08:00 UTC, shown in local time.
+    assert!(tree.contains("Logged in · expires on 2027-01-1"), "{tree}");
+    let (mut a, heard) = at_with("voice_fixture.luau", Play { installed: true, ..Play::default() });
+    assert!(a.wait_until(|_| ops(&heard, "status") >= 1));
+    a.frames(5);
+    assert!(a.tree().contains("Logged out. Run"), "{}", a.tree());
+    assert!(a.tree().contains("codex login"), "{}", a.tree());
+    assert_eq!(a.error(), None);
+}
+
+// The real service (src/dictation.rs) on a WAV microphone and fake engines.
+
+struct Words(u32);
+impl zend_voice::queue::Remote for Words {
+    fn transcribe(&mut self, _pcm: &[i16], _prompt: Option<&str>, _timeout: std::time::Duration) -> Result<String, zend_voice::codex::CodexError> {
+        self.0 += 1;
+        Ok(format!("w{}", self.0 - 1))
+    }
+}
+fn speech() -> (Vec<f32>, u32) {
+    let wav = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../crates/voice/tests/fixtures/speech-60s.wav");
+    zend_zgx::dictation::test_mic::decode(&std::fs::read(wav).unwrap()).unwrap()
+}
+/// The fixture with the real service: a microphone saying speech-60s.wav
+/// over and over, as fast as it's read.
+struct Offline;
+impl zend_voice::queue::Remote for Offline {
+    fn transcribe(&mut self, _pcm: &[i16], _prompt: Option<&str>, _timeout: std::time::Duration) -> Result<String, zend_voice::codex::CodexError> {
+        Err(zend_voice::codex::CodexError::Network("offline".into()))
+    }
+}
+fn real(root: &std::path::Path) -> (TestApp, Rc<zend_zgx::dictation::Dictation>) {
+    real_with(root, true)
+}
+/// With words false, nothing transcribes (offline, no local model).
+fn real_with(root: &std::path::Path, words: bool) -> (TestApp, Rc<zend_zgx::dictation::Dictation>) {
+    let mut app = TestApp::new(|r| ScriptHost::new(r, PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("ui/dictation_fixture.luau")));
+    let (samples, rate) = speech();
+    let parts = zend_zgx::dictation::Parts {
+        model: Some(root.join("model")),
+        root: Some(root.join("journals")),
+        installed: |_| true,
+        microphone: Box::new(move |_| {
+            let mic = zend_zgx::dictation::test_mic::WavMic::new(samples.clone(), rate).fast(None);
+            Ok(Box::new(mic) as Box<dyn zend_voice::recorder::Source>)
+        }),
+        engines: Box::new(move |_| zend_voice::queue::Engines {
+            codex: Some(if words { Box::new(Words(0)) } else { Box::new(Offline) }),
+            local: None,
+        }),
+        options: zend_voice::long::Options::default(),
+        authorize: || Ok(()),
+        login: std::sync::Arc::new(|| json!({"state":"out"})),
+    };
+    let me = zend_zgx::dictation::attach(&app.host, app.ui.downgrade(), parts, || {});
+    app.ui.scene.borrow_mut().resize(960., 700.);
+    app.frames(30);
+    assert_eq!(app.error(), None);
+    app.click("role:textbox \"Message\"");
+    app.frames(2);
+    (app, me)
+}
+/// Poll the service and draw until done holds, for up to secs seconds.
+fn drive(a: &mut TestApp, me: &zend_zgx::dictation::Dictation, secs: u64, mut done: impl FnMut(&mut TestApp) -> bool) -> bool {
+    let until = std::time::Instant::now() + std::time::Duration::from_secs(secs);
+    while std::time::Instant::now() < until {
+        me.tick();
+        a.frames(1);
+        if done(a) {
+            return true;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(2));
+    }
+    false
+}
+fn open_journals(root: &std::path::Path) -> usize {
+    std::fs::read_dir(root.join("journals")).map_or(0, |d| d.filter_map(|e| e.ok()).filter(|e| zend_voice::long::is_active(&e.path())).count())
+}
+fn walk(dir: &std::path::Path) -> Vec<String> {
+    let mut out = vec![];
+    for e in std::fs::read_dir(dir).into_iter().flatten().flatten() {
+        let p = e.path();
+        if p.is_dir() {
+            out.extend(walk(&p));
+        } else {
+            out.push(p.display().to_string());
+        }
+    }
+    out
+}
+fn journals(root: &std::path::Path) -> usize {
+    std::fs::read_dir(root.join("journals")).map_or(0, |d| d.filter(|e| e.as_ref().is_ok_and(|e| e.path().is_dir())).count())
+}
+
+#[test]
+fn dictation_a_long_recording_warns_at_25_minutes_and_stops_at_30() {
+    let dir = tempfile::tempdir().unwrap();
+    let (mut a, me) = real(dir.path());
+    tap(&mut a);
+    let (mut warned_at, mut left, mut most) = (None, None, 0f64);
+    let (mut toasted, mut stopped) = (false, false);
+    // (Once done and all in the draft, its journal goes at once and the state
+    // with it: what the run showed is kept here.)
+    let ended = drive(&mut a, &me, 240, |a| {
+        let warning = state(a, "dictation_warning");
+        if warned_at.is_none() && !warning.is_empty() {
+            warned_at = Some(state(a, "dictation_seconds"));
+            left = warning.parse::<u64>().ok();
+        }
+        most = most.max(state(a, "dictation_seconds").parse().unwrap_or(0.));
+        let tree = a.tree();
+        toasted |= tree.contains("of dictation left");
+        stopped |= tree.contains("Dictation stopped at 30 minutes");
+        state(a, "dictation_log").contains("/limit") && state(a, "dictation_phase") != "listening"
+    });
+    assert!(ended, "phases{} seconds {most}", state(&a, "dictation_log"));
+    // (The microphone is faster than the poll: seen a little later.)
+    let warned: f64 = warned_at.expect("a warning").parse().unwrap();
+    assert!(warned >= 1500.0 && warned < 1800.0, "warned at {warned} s");
+    // What is left when it's seen: at most 5 minutes (the fast microphone
+    // outruns the session's events, so less in this test).
+    let left = left.expect("how long is left");
+    assert!(left > 0 && left <= 300, "{left} s left at the warning");
+    assert!(toasted, "the 25-minute toast");
+    // (The state at the end lasts a frame: the fixture keeps the most it saw.)
+    let kept = a.host.states().into_iter().find_map(|(k, v)| match v {
+        Value::Num(n) if k == "dictation_most_seconds" => Some(n),
+        _ => None,
+    });
+    let most = most.max(kept.unwrap_or(0.));
+    assert!(most >= 1799.0, "recorded {most} s");
+    assert!(drive(&mut a, &me, 60, |a| {
+        stopped |= a.tree().contains("Dictation stopped at 30 minutes");
+        state(a, "dictation_log").contains(":done")
+    }), "phases{}", state(&a, "dictation_log"));
+    assert!(stopped, "the 30-minute toast: {}", a.tree());
+    // Every segment in the draft, in order; then the journal goes.
+    let text = draft(&mut a);
+    let words: Vec<&str> = text.split_whitespace().collect();
+    assert!(words.len() > 30, "{text}");
+    eprintln!("dictation long: {} segments, phases{}", words.len(), state(&a, "dictation_log"));
+    let expected: Vec<String> = (0..words.len()).map(|i| format!("w{i}")).collect();
+    assert_eq!(words, expected, "phases{}", state(&a, "dictation_log"));
+    let since = std::time::Instant::now();
+    let gone = drive(&mut a, &me, 10, |_| journals(dir.path()) == 0);
+    let left: Vec<String> = walk(&dir.path().join("journals"));
+    assert!(gone, "the journal stays: active {} after {:?}: {left:?}", open_journals(dir.path()), since.elapsed());
+    eprintln!("dictation long: journal gone after {:?}", since.elapsed());
+    assert_eq!(a.error(), None);
+}
+
+#[test]
+fn dictation_a_locked_recording_ended_is_offered_again_and_discard_deletes_its_journal() {
+    let dir = tempfile::tempdir().unwrap();
+    let (mut a, me) = real_with(dir.path(), false);
+    tap(&mut a);
+    assert!(
+        drive(&mut a, &me, 20, |a| state(a, "dictation_seconds").parse::<f64>().unwrap_or(0.) >= 3.0),
+        "phases{}",
+        state(&a, "dictation_log")
+    );
+    // The x: it ends; what it recorded stays.
+    a.click("role:button \"Cancel dictation\"");
+    assert!(drive(&mut a, &me, 5, |a| state(a, "dictation_phase") == "cancelled"), "phases{}", state(&a, "dictation_log"));
+    assert_eq!(journals(dir.path()), 1);
+    assert!(drive(&mut a, &me, 30, |_| open_journals(dir.path()) == 0), "the cancelled session lets go of its journal");
+    a.click("role:textbox \"Message\"");
+    tap(&mut a);
+    assert!(drive(&mut a, &me, 5, |a| a.tree().contains("An unfinished dictation")), "{}", a.tree());
+    // (Its writer may still be closing.)
+    assert!(drive(&mut a, &me, 10, |a| {
+        if a.find("role:button \"Discard\"").is_some() {
+            a.click("role:button \"Discard\"");
+        }
+        journals(dir.path()) == 0
+    }), "discard keeps the journal");
     assert_eq!(a.error(), None);
 }

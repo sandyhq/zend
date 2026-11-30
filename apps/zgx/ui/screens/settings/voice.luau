@@ -1,6 +1,8 @@
 -- Settings → Voice: dictation, as the shipping app's page has it (crates/ui
 -- dictation/model.rs): turning it on downloads the speech model the first time,
--- then the microphone, the shortcut, and the model to remove.
+-- then the microphone, the shortcut, who transcribes (Codex with the ChatGPT
+-- login, Parakeet here as its fallback) and whether that login is there, and
+-- the model to remove.
 
 local host = require("@app/screens/settings/host")
 local ds = require("@ds")
@@ -22,6 +24,8 @@ search.index(M.ID, ui.t("settings.voice.title"), ui.t("settings.voice.terms"), {
 	{ key = "dictation", title = ui.t("settings.voice.dictation.label") },
 	{ key = "microphone", title = ui.t("settings.voice.microphone") },
 	{ key = "shortcut", title = ui.t("settings.voice.shortcut.label") },
+	{ key = "service", title = ui.t("settings.voice.service.label") },
+	{ key = "login", title = ui.t("settings.voice.login.label") },
 	{ key = "model", title = ui.t("settings.voice.model.label") },
 })
 
@@ -29,12 +33,15 @@ local installed = ui.state("settings_voice_installed", false)
 local size = ui.state("settings_voice_size", 0)
 local inputs = ui.state("settings_voice_inputs", {} :: { any })
 local on = ui.state("settings_voice_on", false)
+-- codex::load_auth's answer: { state = "in", source, expires? } or { state = "out", hint }.
+local login = ui.state("settings_voice_login", nil :: any)
 
 local function refresh()
 	host.call("dictation.call", { op = "status" }):after(function(s: any)
 		ui.batch(function()
 			installed:set(s.installed)
 			size:set(s.size)
+			login:set(s.login)
 		end)
 	end, function() end)
 	host.call("dictation.call", { op = "inputs" }):after(function(list: any)
@@ -100,6 +107,16 @@ local function remove()
 			prefs.dictation:set(false)
 		end)
 	end, refused)
+end
+
+local function signed_in(): string
+	local l = login:get()
+	if l == nil then return ui.t("settings.voice.login.checking"):get() end
+	if l.state ~= "in" then return ui.t("settings.voice.login.out"):get() end
+	if type(l.expires) == "number" then
+		return ui.t("settings.voice.login.expires", { date = os.date("%Y-%m-%d %H:%M", math.floor(l.expires)) :: any }):get()
+	end
+	return ui.t("settings.voice.login.in"):get()
 end
 
 local function row(key: string, props: any): Node
@@ -175,6 +192,18 @@ function M.view(): Node
 							keys.bind(SHORTCUT, combo)
 						end,
 					},
+				}),
+			},
+		},
+		ds.Settings.Section {
+			ds.Settings.Group {
+				row("service", {
+					label = ui.t("settings.voice.service.label"),
+					description = ui.t("settings.voice.service.description"),
+				}),
+				row("login", {
+					label = ui.t("settings.voice.login.label"),
+					description = signed_in,
 				}),
 			},
 		},
