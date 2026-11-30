@@ -105,6 +105,10 @@ pub fn lock(journal: &SharedJournal) -> MutexGuard<'_, Journal> {
 /// stays small. Every other event is rare (a cut is at least 8 s apart).
 const LEVELS_QUEUED: usize = 4;
 
+/// The writer is gone: no more events.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Closed;
+
 /// The recorder's events. Move it to the thread that handles them.
 pub struct Events {
     rx: mpsc::Receiver<Event>,
@@ -125,6 +129,15 @@ impl Events {
     }
     pub fn try_recv(&self) -> Option<Event> {
         self.rx.try_recv().ok().map(|e| self.seen(e))
+    }
+    /// As [recv_timeout](Self::recv_timeout), but `Err` once the writer is
+    /// gone and every event is read (also when it died without [Event::Ended]).
+    pub fn wait(&self, timeout: Duration) -> Result<Option<Event>, Closed> {
+        match self.rx.recv_timeout(timeout) {
+            Ok(e) => Ok(Some(self.seen(e))),
+            Err(mpsc::RecvTimeoutError::Timeout) => Ok(None),
+            Err(mpsc::RecvTimeoutError::Disconnected) => Err(Closed),
+        }
     }
 }
 impl Iterator for Events {
