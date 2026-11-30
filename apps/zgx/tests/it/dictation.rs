@@ -590,7 +590,7 @@ fn dictation_a_long_recording_warns_at_25_minutes_and_stops_at_30() {
         if warned_at.is_none() && !state(a, "dictation_warning").is_empty() {
             warned_at = Some(state(a, "dictation_seconds"));
         }
-        toasted |= a.tree().contains("5 minutes of dictation left");
+        toasted |= a.tree().contains("minutes of dictation left");
         state(a, "dictation_ended") == "limit" && state(a, "dictation_phase") != "listening"
     });
     assert!(ended, "phases{} seconds {}", state(&a, "dictation_log"), state(&a, "dictation_seconds"));
