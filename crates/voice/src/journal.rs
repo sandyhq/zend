@@ -116,7 +116,17 @@ fn segment_file(index: u32) -> String {
     format!("seg-{index:04}.pcm")
 }
 
+// A test seam: the next this many folder fsyncs on this thread fail (EIO).
+#[cfg(test)]
+thread_local! {
+    pub(crate) static FAIL_DIR_SYNC: std::cell::Cell<u32> = const { std::cell::Cell::new(0) };
+}
+
 fn sync_dir(dir: &Path) -> Result<()> {
+    #[cfg(test)]
+    if FAIL_DIR_SYNC.with(|n| n.get() > 0 && { n.set(n.get() - 1); true }) {
+        return Err(std::io::Error::other("Input/output error (injected)").into());
+    }
     #[cfg(unix)]
     File::open(dir)?.sync_all()?;
     #[cfg(not(unix))]
@@ -680,6 +690,39 @@ mod tests {
         // Listing changes nothing.
         assert_eq!(read_record(&root.path().join("1-crashed")).unwrap().segments[0].state, State::Open);
         assert!(unfinished(&root.path().join("missing")).is_empty());
+    }
+
+    #[test]
+    fn journal_dir_sync_fails_after_a_cut_and_every_frame_is_recovered() {
+        let root = tempfile::tempdir().unwrap();
+        let chunks: Vec<Vec<i16>> = (0..6).map(|k| ramp(1_000 + k * 10, (k as i16) * 2_000)).collect();
+        let mut j = Journal::create(root.path(), "f", Kind::Dictation, serde_json::Value::Null).unwrap();
+        for (k, chunk) in chunks.iter().enumerate() {
+            j.append(chunk).unwrap();
+            match k {
+                0 | 1 => assert!(j.cut().unwrap().is_some()),
+                // The rename went through, the folder's fsync fails (EIO).
+                2 => {
+                    FAIL_DIR_SYNC.with(|n| n.set(1));
+                    let _ = j.cut();
+                    FAIL_DIR_SYNC.with(|n| n.set(0));
+                }
+                // Recording goes on.
+                _ => {}
+            }
+        }
+        j.sync().unwrap();
+        let dir = j.dir().to_owned();
+        drop(j); // the process died
+
+        let recovered = Journal::open(&dir).unwrap();
+        let mut audio = Vec::new();
+        for s in recovered.segments() {
+            audio.extend(recovered.read_segment(s.index).unwrap());
+        }
+        let all = chunks.concat();
+        assert_eq!(audio.len(), all.len(), "frames recovered of {}: {:?}", all.len(), recovered.segments());
+        assert_eq!(audio, all);
     }
 
     #[test]

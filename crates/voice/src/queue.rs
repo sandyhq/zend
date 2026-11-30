@@ -613,6 +613,35 @@ pub(crate) mod tests {
         }
     }
 
+    #[test]
+    fn queue_write_fails_counts_the_segment_and_retry_redoes_it() {
+        let (_root, journal) = journal_with(&[voice(1, 16_000)]);
+        let dir = lock(&journal).dir().to_owned();
+        // The journal can't be replaced: journal.json is a folder now.
+        std::fs::remove_file(dir.join("journal.json")).unwrap();
+        std::fs::create_dir(dir.join("journal.json")).unwrap();
+        let calls = Calls::default();
+        let engines = Engines {
+            codex: Some(Box::new(FakeRemote(|m| Ok(format!("t{m}")), calls.clone()))),
+            local: None,
+        };
+        let run = Run::start(&journal, engines, fast());
+        run.queue.push(0);
+        run.queue.finish();
+        let events = run.settle();
+        assert!(matches!(events.first(), Some(Event::Kept { index: 0, .. })), "{events:?}");
+        assert_eq!(events.last(), Some(&Event::Settled { kept: 1 }), "not transcribed on disk: {events:?}");
+        // The disk is fine again: retry redoes it.
+        std::fs::remove_dir(dir.join("journal.json")).unwrap();
+        run.queue.retry();
+        let events = run.settle();
+        assert!(events.contains(&Event::Text { index: 0, text: "t1".into(), via: Via::Codex }), "{events:?}");
+        assert_eq!(events.last(), Some(&Event::Settled { kept: 0 }), "{events:?}");
+        let on_disk = Journal::open(&dir).unwrap();
+        assert_eq!(on_disk.segments()[0].state, State::Done);
+        assert_eq!(on_disk.segments()[0].text.as_deref(), Some("t1"));
+    }
+
     struct Run {
         queue: Queue,
         events: mpsc::Receiver<Event>,

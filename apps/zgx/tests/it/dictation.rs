@@ -675,3 +675,34 @@ fn dictation_a_locked_recording_ended_is_offered_again_and_discard_deletes_its_j
     }), "discard keeps the journal");
     assert_eq!(a.error(), None);
 }
+
+#[test]
+fn dictation_a_locked_recording_keeps_its_journal_for_retention_after_insert() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path().join("journals");
+    let (mut a, me) = real(dir.path());
+    tap(&mut a);
+    assert!(
+        drive(&mut a, &me, 60, |a| state(a, "dictation_seconds").parse::<f64>().unwrap_or(0.) >= 30.0),
+        "phases{}",
+        state(&a, "dictation_log")
+    );
+    tap(&mut a); // stops it
+    assert!(drive(&mut a, &me, 60, |a| state(a, "dictation_log").contains(":done")), "phases{}", state(&a, "dictation_log"));
+    let text = draft(&mut a);
+    let words: Vec<&str> = text.split_whitespace().collect();
+    let expected: Vec<String> = (0..words.len()).map(|i| format!("w{i}")).collect();
+    assert!(!words.is_empty() && words == expected, "{text}");
+    // In the draft: the audio stays (7 days), finished, and isn't offered again.
+    drive(&mut a, &me, 1, |_| false);
+    assert_eq!(journals(dir.path()), 1, "the journal went once its words were in the draft: {:?}", walk(&root));
+    assert!(
+        drive(&mut a, &me, 10, |_| open_journals(dir.path()) == 0 && zend_voice::long::recoverable(&root).is_empty()),
+        "offered again although its words are in the draft"
+    );
+    let week = std::time::SystemTime::now() + std::time::Duration::from_secs(8 * 24 * 3600);
+    let report = zend_voice::retention::sweep(&root, week, zend_voice::retention::KEEP);
+    assert_eq!(report.deleted.len(), 1, "retention keeps it: {:?}", report.kept);
+    assert_eq!(journals(dir.path()), 0);
+    assert_eq!(a.error(), None);
+}

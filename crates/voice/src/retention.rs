@@ -370,6 +370,29 @@ mod tests {
     }
 
     #[test]
+    fn retention_keeps_and_recovery_offers_text_never_delivered() {
+        // Every segment transcribed and the recording finished, but the words
+        // never reached the draft: the app died first.
+        let root = tempfile::tempdir().unwrap();
+        let mut j = Journal::create(root.path(), "a", Kind::Dictation, serde_json::Value::Null).unwrap();
+        j.append(&[1, 2, 3, 4]).unwrap();
+        j.finish().unwrap();
+        j.update(0, |s| {
+            s.state = State::Done;
+            s.text = Some("words".into());
+            s.source = Some("codex".into());
+        })
+        .unwrap();
+        let dir = j.dir().to_owned();
+        drop(j);
+        let offered: Vec<PathBuf> = long::recoverable(root.path()).into_iter().map(|s| s.dir).collect();
+        assert_eq!(offered, vec![dir.clone()], "offered at the next start");
+        let report = sweep(root.path(), after(days(8)), KEEP);
+        assert!(report.deleted.is_empty(), "deleted before its words were delivered");
+        assert!(dir.join("seg-0000.pcm").exists() && dir.join(JOURNAL).exists());
+    }
+
+    #[test]
     fn retention_leaves_an_unreadable_journal_alone() {
         let root = tempfile::tempdir().unwrap();
         let bad = root.path().join("bad");
