@@ -745,3 +745,32 @@ fn the_transcript_grows_while_the_memo_records() {
     assert!(words.iter().enumerate().all(|(i, w)| *w == format!("part{}", i + 1)), "in order: {text:?}");
     journals_gone(tmp.path());
 }
+
+#[test]
+fn the_page_shows_the_words_while_recording_and_the_limit_warning() {
+    let tmp = tempfile::tempdir().unwrap();
+    let allowed = Arc::new(AtomicUsize::new(0));
+    let (mut p, _fake) = parts(tmp.path(), Ok((Vec::new(), 16_000)), true);
+    p.source = {
+        let allowed = allowed.clone();
+        Arc::new(move |_device| {
+            let source = Timed { sample: speech, started: Instant::now(), given: 0, allowed: Some(allowed.clone()), heard: Arc::new(AtomicUsize::new(0)) };
+            Ok(Box::new(source) as Box<dyn VoiceSource>)
+        })
+    };
+    p.engines = Arc::new(|| Engines { codex: Some(Box::new(Auto(0))), local: None });
+    p.long.recorder = recorder::Options { drain_every: Duration::from_millis(1), ..recorder::Options::default() };
+    p.long.limit = Duration::from_secs(40);
+    p.long.warn_at = Duration::from_secs(25);
+    let (mut app, ideas) = mount(Service::new(p));
+    app.click("#sidebar-ideas");
+    wait(&mut app, &ideas, "the page", |a| a.find("#ideas-page").is_some());
+    app.click("#ideas-record");
+    wait(&mut app, &ideas, "recording", |a| a.text("#ideas-recording-status").starts_with("Recording"));
+    assert!(app.find("#ideas-live").is_none(), "nothing said yet");
+    assert!(app.text("#ideas-recording-status").ends_with("of 30:00"), "{}", app.text("#ideas-recording-status"));
+    allowed.store(16_000 * 30, Ordering::Release);
+    wait(&mut app, &ideas, "the words", |a| a.shown("#ideas-live") && a.text("#ideas-live").contains("part1"));
+    wait(&mut app, &ideas, "the warning", |a| a.shown("#ideas-limit-warning"));
+    assert_eq!(app.error(), None);
+}
