@@ -92,9 +92,9 @@ fn key(dir: &Path) -> PathBuf {
 }
 
 /// Held for as long as a session's queue thread runs.
-struct Active(PathBuf);
+pub(crate) struct Active(PathBuf);
 impl Active {
-    fn claim(dir: &Path) -> Result<Self> {
+    pub(crate) fn claim(dir: &Path) -> Result<Self> {
         let key = key(dir);
         if !ACTIVE.lock().unwrap_or_else(|e| e.into_inner()).insert(key.clone()) {
             bail!("This recording is open already")

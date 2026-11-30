@@ -24,6 +24,7 @@ mod play;
 pub mod queue;
 pub mod recorder;
 mod resample;
+pub mod retention;
 pub mod ring;
 pub mod segment;
 pub use play::Playback;
