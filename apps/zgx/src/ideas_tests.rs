@@ -196,7 +196,7 @@ fn a_memo_is_saved_before_it_is_transcribed_and_a_failure_keeps_it() {
     assert_eq!(state["items"][0]["transcript"], "done");
     assert_eq!(state["items"][0]["text"], "call the plumber");
     // Every segment has its words: the journal has done its work.
-    assert_eq!(journals(tmp.path()), 0);
+    journals_gone(tmp.path());
     assert!(tmp.path().join(format!("{id}.wav")).is_file());
 }
 
@@ -280,11 +280,7 @@ fn discarding_a_recording_keeps_nothing() {
     service.poll();
     assert_eq!(phase(&service), "idle");
     assert_eq!(files(tmp.path()), 0);
-    let start = Instant::now();
-    while journals(tmp.path()) > 0 {
-        assert!(start.elapsed() < Duration::from_secs(5), "its journal goes too");
-        std::thread::sleep(Duration::from_millis(5));
-    }
+    journals_gone(tmp.path());
 }
 
 /// The shell's fixture with Ideas & Intents answered by `service`.
@@ -377,6 +373,16 @@ fn files(dir: &std::path::Path) -> usize {
 /// Journals the recordings folder holds.
 fn journals(dir: &std::path::Path) -> usize {
     std::fs::read_dir(dir.join("recordings")).map_or(0, |d| d.flatten().filter(|e| e.path().is_dir()).count())
+}
+
+/// Waits until the recordings folder holds no journal: the last word is in, the
+/// memo has the audio, and the journal's removal (off the UI thread) is done.
+fn journals_gone(dir: &std::path::Path) {
+    let start = Instant::now();
+    while journals(dir) > 0 {
+        assert!(start.elapsed() < Duration::from_secs(5), "a journal is left: {:?}", std::fs::read_dir(dir.join("recordings")).map(|d| d.flatten().map(|e| e.path()).collect::<Vec<_>>()));
+        std::thread::sleep(Duration::from_millis(5));
+    }
 }
 
 /// Waits until no session of this process holds a journal under `dir`: the
@@ -688,7 +694,7 @@ fn a_memo_killed_mid_recording_is_recovered_with_its_audio_and_transcribed() {
     let state = again.state();
     assert_eq!(state["items"][0]["transcript"], "done", "{state}");
     assert_eq!(state["items"][0]["text"], "what was said before the crash");
-    assert_eq!(journals(tmp.path()), 0, "the memo is the recording now");
+    journals_gone(tmp.path());
     // Starting again finds nothing left to recover: one memo, still.
     drop(again);
     let (p, _fake) = parts(tmp.path(), Err("no microphone".into()), true);
@@ -737,5 +743,5 @@ fn the_transcript_grows_while_the_memo_records() {
     let words: Vec<&str> = text.split(' ').collect();
     assert!(words.len() >= 3, "{text:?}");
     assert!(words.iter().enumerate().all(|(i, w)| *w == format!("part{}", i + 1)), "in order: {text:?}");
-    assert_eq!(journals(tmp.path()), 0);
+    journals_gone(tmp.path());
 }
