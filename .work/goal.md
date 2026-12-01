@@ -130,4 +130,6 @@ Risks: each suggestion runs the session's own model over the whole context (Opus
 
 ## Where it stands
 
+2026-12-01: PARKED by the owner ("Park it"): decide again after he has used Improve prompt. Nothing runs on this branch until then.
+
 2026-12-01: Gate 2 passed (receipt above); round 3b folded remote forks in. Blocked on the runner slice on main, improve-prompt's reviewed primitive slice (step 3) and remote slice (step 3b), and feat/projects-view's merge (UI).
