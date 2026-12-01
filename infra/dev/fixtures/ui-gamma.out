@@ -1,0 +1,2 @@
+FAIL (file) (/tmp/zs-gamma/tests/gamma.test.luau)
+     syntax error: /tmp/zs-gamma/tests/gamma.test.luau:2: Expected identifier when parsing variable name, got <eof>
