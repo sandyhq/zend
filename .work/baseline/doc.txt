@@ -1,0 +1,5 @@
+# check baseline v1
+# suite doc
+# head 98fdc603748c7208c53bff5676ed78a01f45edf1
+# total run 0 passed 0 failed 0
+# rows (tab separated): result (ok or FAIL), file (ui) or binary (nextest, doc), test name
