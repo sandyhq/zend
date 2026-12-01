@@ -74,8 +74,9 @@ pub struct Parts {
     pub root: Option<PathBuf>,
     /// Whether the model is in its folder.
     pub installed: fn(&Path) -> bool,
-    /// The microphone (an [`zend_voice::InputDevice::id`], none: the default).
-    pub microphone: Box<dyn Fn(Option<&str>) -> Result<Box<dyn Source>, String>>,
+    /// The microphone (an [`zend_voice::InputDevice::id`], none: the default),
+    /// opened off the window's thread.
+    pub microphone: Box<dyn Fn(Option<&str>) -> Result<Box<dyn Source>, String> + Send + Sync>,
     /// What transcribes, for each recording.
     pub engines: Box<dyn Fn(&Path) -> Engines>,
     pub options: long::Options,
@@ -87,7 +88,7 @@ pub struct Parts {
 impl Parts {
     pub fn real() -> Self {
         let data = crate::engine::data_dir();
-        let microphone: Box<dyn Fn(Option<&str>) -> Result<Box<dyn Source>, String>> =
+        let microphone: Box<dyn Fn(Option<&str>) -> Result<Box<dyn Source>, String> + Send + Sync> =
             match std::env::var_os(TEST_MIC) {
                 Some(path) if !path.is_empty() => {
                     let path = PathBuf::from(path);
@@ -249,11 +250,36 @@ fn ended(reason: EndReason) -> &'static str {
     }
 }
 
+/// Opens a microphone, on a thread of its own.
+type Mic = Arc<dyn Fn(Option<&str>) -> Result<Box<dyn Source>, String> + Send + Sync>;
+/// What a start that was cancelled while its microphone opened answers
+/// (the composer says nothing about it).
+const CANCELLED: &str = "cancelled";
+/// What a start does: answer at once (an unfinished recording to offer), or
+/// open the microphone off the window's thread and then [`Service::opened`].
+enum Start {
+    Answer(Json),
+    Open { ticket: u64, device: Option<String>, microphone: Mic },
+}
+impl std::fmt::Debug for Start {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::Answer(answer) => write!(f, "Answer({answer})"),
+            Self::Open { ticket, device, .. } => write!(f, "Open({ticket}, {device:?})"),
+        }
+    }
+}
+
 /// How long a held recording may take to transcribe after it ends.
 const HOLD_DEADLINE: Duration = Duration::from_secs(90);
 
 struct Service {
     parts: Parts,
+    microphone: Mic,
+    /// The start whose microphone is opening (a cancel meanwhile clears it),
+    /// and the last one's number.
+    opening: Option<u64>,
+    tickets: u64,
     session: Option<Box<dyn Recording>>,
     download: Option<DownloadJob>,
     deadline: Option<Instant>,
@@ -276,9 +302,16 @@ struct Service {
     deliver: Option<Deliver>,
 }
 impl Service {
-    fn new(parts: Parts) -> Self {
+    fn new(mut parts: Parts) -> Self {
+        let microphone: Mic = Arc::from(std::mem::replace(
+            &mut parts.microphone,
+            Box::new(|_| Err("No microphone available".to_string())),
+        ));
         Self {
             parts,
+            microphone,
+            opening: None,
+            tickets: 0,
             session: None,
             download: None,
             deadline: None,
@@ -333,6 +366,8 @@ impl Service {
         let discard = discard || slip;
         let dir = self.session.as_ref().map(|s| s.dir()).or_else(|| self.dir.clone());
         self.session = None;
+        // (A microphone still opening is closed as it comes.)
+        self.opening = None;
         // (What was drawn stays until the next recording: the bar is on
         // its way out.)
         self.meter.reset();
@@ -391,7 +426,7 @@ impl Service {
             // Its kept segments stay in its journal: the next start offers it.
             self.session = None;
         }
-        if self.needs_poll() || DOWNLOADING.load(Ordering::Acquire) {
+        if self.needs_poll() || self.opening.is_some() || DOWNLOADING.load(Ordering::Acquire) {
             return Err("Dictation is busy; try again when it finishes".into());
         }
         Ok(())
@@ -444,7 +479,10 @@ impl Service {
         self.deadline = None;
         self.clear_levels();
     }
-    fn start(&mut self, args: &Json) -> Result<Json, String> {
+    /// A start, up to opening the microphone: that can take hundreds of
+    /// milliseconds (cpal on PipeWire), and the window goes on meanwhile, so
+    /// a press let go then is timed when it's let go (a tap locks).
+    fn start(&mut self, args: &Json) -> Result<Start, String> {
         let model = self.model()?;
         let root = self.root()?;
         self.idle()?;
@@ -455,11 +493,34 @@ impl Service {
         if args["fresh"] != true
             && let Some(recording) = self.offer(&root)
         {
-            return Ok(json!({"phase":"recover", "recording": recording}));
+            return Ok(Start::Answer(json!({"phase":"recover", "recording": recording})));
         }
         (self.parts.authorize)()?;
-        let device = args["device"].as_str().filter(|s| !s.is_empty());
-        let source = (self.parts.microphone)(device)?;
+        let device = args["device"].as_str().filter(|s| !s.is_empty()).map(str::to_owned);
+        self.tickets += 1;
+        self.opening = Some(self.tickets);
+        // (The bar says it's starting meanwhile; × cancels it.)
+        self.state = json!({"phase":"starting", "serial": self.serial + 1, "target": args["target"], "locked": false});
+        Ok(Start::Open { ticket: self.tickets, device, microphone: self.microphone.clone() })
+    }
+    /// The microphone of start `ticket` opened (or didn't): the recording
+    /// begins, unless it was cancelled meanwhile.
+    fn opened(&mut self, args: &Json, ticket: u64, source: Result<Box<dyn Source>, String>) -> Result<Json, String> {
+        if self.opening != Some(ticket) {
+            // (Dropped: closed.)
+            return Err(CANCELLED.into());
+        }
+        self.opening = None;
+        let began = self.begin_recording(args, source);
+        if began.is_err() {
+            self.state = json!({"phase":"idle"});
+        }
+        began
+    }
+    fn begin_recording(&mut self, args: &Json, source: Result<Box<dyn Source>, String>) -> Result<Json, String> {
+        let model = self.model()?;
+        let root = self.root()?;
+        let source = source?;
         let locked = args["locked"] == true;
         let meta = json!({"target": args["target"], "key": args["key"]});
         let session = long::Session::start_with(
@@ -861,7 +922,23 @@ pub fn attach(host: &ScriptHost, ui: zgx::widgets::WeakUi, parts: Parts, wake: i
                     status["login"] = off_thread(move || login()).await.unwrap_or(Json::Null);
                     return Ok(json_value(&status));
                 }
-                Some("start") => me.service.borrow_mut().start(&args)?,
+                Some("start") => {
+                    let start = me.service.borrow_mut().start(&args)?;
+                    match start {
+                        Start::Answer(answer) => answer,
+                        Start::Open { ticket, device, microphone } => {
+                            me.publish();
+                            let source = off_thread(move || microphone(device.as_deref()))
+                                .await
+                                .unwrap_or_else(|| Err("The microphone didn't open".to_string()));
+                            let began = me.service.borrow_mut().opened(&args, ticket, source);
+                            if began.is_err() {
+                                me.publish();
+                            }
+                            began?
+                        }
+                    }
+                }
                 Some("lock") => {
                     me.lease.borrow_mut().take();
                     me.service.borrow_mut().lock()?;

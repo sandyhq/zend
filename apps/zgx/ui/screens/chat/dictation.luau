@@ -12,6 +12,11 @@
 --   the draft is away goes in once it's back); the microphone or the shortcut
 --   again stops it, × ends it (what's recorded is kept).
 --
+-- A draft that dictated words go into starts with "Voice Recording: " (put
+-- at its start with the first words, in their undo step, unless it starts
+-- so already), so the agent knows it was spoken; the person may edit or
+-- remove it, and it isn't put there again for that recording.
+--
 -- A recording left unfinished (a crash, a closed window, a draft that went
 -- away) is offered at the next start: transcribe and insert it at the caret,
 -- discard it, or later (then not again this run).
@@ -77,6 +82,11 @@ end
 toast.action("dictation.retry", function()
 	op("retry")
 end)
+
+local PREFIX = "Voice Recording: "
+local function prefixed(text: string): boolean
+	return string.sub(text, 1, #PREFIX - 1) == string.sub(PREFIX, 1, -2)
+end
 
 local binding: any = nil
 local bindings: { any } = {}
@@ -151,27 +161,32 @@ local function insert(l: any, b: any, item: any): boolean
 	if before ~= "" and not string.find(before, "%s") then text = " " .. text end
 	if after ~= "" and not string.find(after, "%s") then text = text .. " " end
 	local a, c = el:selection_bytes()
+	-- The recording's first words: the prefix at the draft's start too, in
+	-- the same paste (what's before the point is pasted again as it was).
+	local pre = if l.prefixed or prefixed(l.text) then "" else PREFIX
+	local from = if pre == "" then at else 0
 	l.inserting = true
-	el:set_selection_bytes(at, at)
+	el:set_selection_bytes(from, at)
 	-- One paste is one native undo step.
-	local ok = el:replace_selection(text)
+	local ok = el:replace_selection(pre .. string.sub(l.text, from + 1, at) .. text)
 	l.inserting = false
 	if not ok then
 		el:set_selection_bytes(a or at, c or at)
 		return false
 	end
-	local n = #text
+	l.prefixed = true
+	local m, n = #pre, #text
 	for i, e in l.ends do
-		if e > at or (e == at and i > item.index) then l.ends[i] = e + n end
+		l.ends[i] = if e > at or (e == at and i > item.index) then e + m + n else e + m
 	end
-	if l.origin > at then l.origin += n end
-	l.ends[item.index] = at + n
+	l.origin = if l.origin > at then l.origin + m + n else l.origin + m
+	l.ends[item.index] = at + m + n
 	-- (The draft's state hears of the paste after this: what it will say.)
-	l.text = string.sub(l.text, 1, at) .. text .. string.sub(l.text, at + 1)
+	l.text = pre .. string.sub(l.text, 1, at) .. text .. string.sub(l.text, at + 1)
 	-- The person's selection moves with the text.
 	local function moved(x: number?): number
-		if x == nil then return at + n end
-		return if x >= at then x + n else x
+		if x == nil then return at + m + n end
+		return if x >= at then x + m + n else x + m
 	end
 	el:set_selection_bytes(moved(a), moved(c))
 	return true
@@ -385,7 +400,8 @@ local function start(combo: string?, target: string?, click: boolean?)
 		starting, held = false, false
 		from_shortcut:set(false)
 		local why = message(err)
-		if why == "no_model" then route.settings("voice") else say(why) end
+		-- (Cancelled while the microphone opened: nothing to say.)
+		if why == "no_model" then route.settings("voice") elseif why ~= "cancelled" then say(why) end
 	end)
 end
 -- A Command chord may produce no key-up on macOS. Modifier state still
@@ -640,15 +656,19 @@ ui.effect(function()
 			op("cancel", { delivered = true })
 			return
 		end
-		-- One paste is one native undo operation, selection replaced included.
-		local applied = p.binding.editor:peek():replace_selection(text)
+		-- One paste is one native undo operation, selection replaced included;
+		-- the prefix too, with what's before the selection pasted again.
+		local el = p.binding.editor:peek()
+		local a, b = math.min(p.a, p.b), math.max(p.a, p.b)
+		local pre = if prefixed(p.text) then "" else PREFIX
+		if pre ~= "" then el:set_selection_bytes(0, b) end
+		local applied = el:replace_selection(if pre == "" then text else pre .. string.sub(p.text, 1, a) .. text)
 		if not applied then op("cancel") return end
 		if p.send then
 			-- (The paste reaches the draft's state after this effect. Retiring
 			-- the words waits too: it runs this effect again, which would stop
 			-- the timer.)
-			local a, b = math.min(p.a, p.b), math.max(p.a, p.b)
-			local expected = string.sub(p.text, 1, a) .. text .. string.sub(p.text, b + 1)
+			local expected = pre .. string.sub(p.text, 1, a) .. text .. string.sub(p.text, b + 1)
 			ui.after(0, function()
 				if binding == p.binding and binding.key() == p.key and not binding.blocked() and binding.value:peek() == expected then
 					binding.send()

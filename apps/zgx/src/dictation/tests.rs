@@ -243,6 +243,28 @@ fn dictation_without_the_model_asks_for_it_before_touching_the_microphone() {
     assert!(s.session.is_none());
 }
 #[test]
+fn dictation_a_start_cancelled_while_its_slow_microphone_opens_records_nothing() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut p = parts(Some(dir.path().to_owned()));
+    p.installed = |_| true;
+    let mut s = Service::new(p);
+    let Start::Open { ticket, .. } = s.start(&json!({"target":"main"})).unwrap() else { panic!("it opens the microphone") };
+    assert_eq!(s.state["phase"], "starting");
+    // Another start meanwhile: busy.
+    assert!(s.start(&json!({})).is_err());
+    // × while it opens: the microphone is closed as it comes.
+    s.cancel(false);
+    let mic = test_mic::WavMic::new(vec![0.0; 16000], 16000);
+    assert_eq!(s.opened(&json!({}), ticket, Ok(Box::new(mic))).unwrap_err(), CANCELLED);
+    assert!(s.session.is_none());
+    assert_eq!(s.state["phase"], "cancelled");
+    // A microphone that doesn't open: said, and nothing is left starting.
+    let Start::Open { ticket, .. } = s.start(&json!({})).unwrap() else { panic!("it opens the microphone") };
+    assert_eq!(s.opened(&json!({}), ticket, Err("No microphone available".into())).unwrap_err(), "No microphone available");
+    assert_eq!(s.state["phase"], "idle");
+    assert!(s.start(&json!({})).is_ok());
+}
+#[test]
 fn dictation_journal_ids_cannot_leave_the_root() {
     let dir = tempfile::tempdir().unwrap();
     for id in ["", "..", "../x", "a/b", ".hidden", "missing"] {
