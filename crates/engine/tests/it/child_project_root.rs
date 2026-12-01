@@ -1,5 +1,6 @@
 //! A child session that took its parent's project (create_chat without
-//! `project`, docs/mcp.md): its row names the project and no folder, and its
+//! `project`, docs/mcp.md): its row names the project and, with no cwd given,
+//! the project's folder (the engine stamps it), and its
 //! first queued run starts in the project's root. A child given a hand-made
 //! worktree as `cwd` keeps that folder: nothing moves it back to the root.
 
@@ -216,9 +217,10 @@ async fn child_first_run_in_project_root() {
     let chat = world.core.workspace.chat(CHILD).unwrap().expect("child row");
     assert_eq!(chat.space_id.as_deref(), Some("space-child"));
     assert_eq!(chat.parent_chat_id.as_deref(), Some(PARENT));
-    assert_eq!(chat.cwd, None, "the row names no folder: the project's is the default");
-
+    // The engine stamps the project's folder on a row made with none.
     let root = world.root.to_string_lossy().into_owned();
+    assert_eq!(chat.cwd.as_deref(), Some(root.as_str()));
+
     world
         .core
         .doc_host
