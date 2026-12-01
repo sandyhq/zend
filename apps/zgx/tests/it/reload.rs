@@ -579,8 +579,13 @@ fn a_reload_keeps_the_panel_where_it_was_scrolled() {
     app.scroll(&tree, 1200.);
     app.frames(20);
     // (A row well down the tree, as it now stands.)
-    let row = app
-        .tree()
+    // (Read from the tree's own subtree: the whole window's tree stops at 200 lines.)
+    let row = {
+        let root = app.find("#file-tree").expect("no #file-tree");
+        let options = zgx_script::driver::TreeOptions { budget: 100_000, ..Default::default() };
+        let (lines, hidden) = zgx_script::driver::tree_lines(&app.ui, &app.handle, Some(root), &options);
+        zgx_script::driver::tree_lines_text(&lines, hidden)
+    }
         .lines()
         .filter_map(|l| {
             let t = l.trim_start();
