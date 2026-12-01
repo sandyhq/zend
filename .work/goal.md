@@ -126,6 +126,7 @@ Risks: each suggestion runs the session's own model over the whole context (Opus
 ## Receipts
 
 - yes to the proposal at 73b184ad: owner, 2026-12-01 (Gate 2, through the orchestrator): yes to all three generations as planned; dev runner to main first; push and draft PRs yes; live checks opt-in, up to $0.50 per run; Suggest titles extras (Regenerate, the retry, PickTitle's conflict) all three yes; "Forks of sessions hosted on another device (AI server): Yes" (folded in as round 3b).
+- yes to the change at 93b6cd35: owner, 2026-12-01: "Forks of sessions hosted on another device (AI server): Yes" (remote suggestions through improve-prompt's remote slice, PickTitle forwarded to the host).
 
 ## Where it stands
 
