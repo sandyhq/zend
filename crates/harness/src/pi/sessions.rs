@@ -16,6 +16,9 @@ pub(super) struct Store {
     /// its sessions are kept there and found only there, never in Pi's
     /// own folders or one a project's settings name.
     confine: Option<PathBuf>,
+    /// A hidden fork's store: it records nothing (no index entry, no
+    /// empty-state proof), so no later run can resume what it made.
+    unindexed: bool,
 }
 /// Pi's settings directory: an explicit override, else `PI_CODING_AGENT_DIR`,
 /// else `~/.pi/agent`.
@@ -36,7 +39,13 @@ impl Store {
             agent,
             legacy: home.join(".pi/pi-acp/session-map.json"),
             confine: None,
+            unindexed: false,
         }
+    }
+    /// The same store, writing nothing to its index ([`Self::remember`],
+    /// [`Self::remember_empty`] and [`Self::mark_submitted`] do nothing).
+    pub fn unindexed(self) -> Self {
+        Self { unindexed: true, ..self }
     }
     /// The store of a sandboxed chat whose state folder is `state`
     /// (canonical): its index and Pi's session files both in there.
@@ -90,6 +99,9 @@ impl Store {
         self.write(id, &json!({"sessionId":id,"sessionFile":file}))
     }
     fn write(&self, id: &str, value: &Value) -> Result<(), HarnessError> {
+        if self.unindexed {
+            return Ok(());
+        }
         std::fs::create_dir_all(&self.root)?;
         let path = self.key(id);
         if json_file(&path) == *value {

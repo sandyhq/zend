@@ -84,3 +84,24 @@ the fallback prompt. At every turn's end the driver emits `NativeTurn`
 before `Done`; `leaf` is none when the turn took a Pi command (`/session`,
 answered by RPC, kept nowhere) or a prompt Pi refused, and the engine marks
 no fork point there.
+
+A `strict` fork (`NativeFork::strict`) never falls back: a failed copy, cut
+or reopen is the run's error (`Pi native fork failed: …`), before any
+prompt reaches Pi. A hidden fork (`NativeFork::hidden`, `HiddenRun`, strict
+by definition; verified against 1.7.0 and 0.85.1 by
+scripts/check/pi-tool-block.sh) keeps the staging folder, the kept file and
+Pi's own `--session-dir` inside its `scope`; its store writes no index entry
+(`Store::unindexed`); it never sends `set_steering_mode` (Pi persists it in
+its global settings) and never takes its prompt as a Pi command; it refuses a
+sandbox and a resume. Its extensions (`mcp::configure_hidden`): first
+`guard.mjs`, whose `tool_call` hook answers every call (built-in, Zend's, a
+plugin's, the owner's extensions') with `{block: true, terminate: true}`
+before it runs (extensions.md: `terminate` ends the agent after a batch of
+only terminating results) and whose `turn_start` aborts a turn after a refused
+batch (alone, either keeps both versions to one request); then Zend's bridge
+from the snapshot file `zend_tools` (`ZEND_PI_MCP={"snapshot":…}`: no server
+process, no token; `RunRequest::mcp` is dropped), then each plugin server's
+bridge with `hidden: true` (initialize, `tools/list`, stop, at
+`session_start`, before the first prompt). Every tool stays registered
+exactly as a normal run registers it, so the request's tool list and system
+prompt equal the source's; each `execute` throws.

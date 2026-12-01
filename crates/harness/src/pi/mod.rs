@@ -123,6 +123,7 @@ impl PiHarness {
             None,
             &Default::default(),
             None,
+            None,
         )?;
         let (mut tx, rx) = tokio::sync::oneshot::channel();
         let grace = self.kill_grace;
@@ -166,11 +167,13 @@ impl PiHarness {
         if header["id"] != native.session_id.as_str() {
             return Err(format!("{} isn't session {}", source.display(), native.session_id));
         }
-        // Where the fork is kept: a sandboxed chat's state folder, else
-        // beside its source (the same project's folder of Pi's).
-        let home = match store.session_dir() {
-            Some(dir) => dir,
-            None => source.parent().ok_or("the source has no folder")?.to_path_buf(),
+        // Where the fork is kept: a hidden run's scope, a sandboxed chat's
+        // state folder, else beside its source (the same project's folder of
+        // Pi's).
+        let home = match (&native.hidden, store.session_dir()) {
+            (Some(hidden), _) => hidden_scope(hidden)?,
+            (None, Some(dir)) => dir,
+            (None, None) => source.parent().ok_or("the source has no folder")?.to_path_buf(),
         };
         std::fs::create_dir_all(&home).map_err(|e| e.to_string())?;
         let staging = fork::Staging::new(&home).map_err(|e| format!("making the fork's folder: {e}"))?;
@@ -187,7 +190,7 @@ impl PiHarness {
             staging.path().display().to_string(),
         ];
         let mut process = self
-            .spawn(Path::new(&request.cwd), &args, None, &[], None, &request.env, sandbox)
+            .spawn(Path::new(&request.cwd), &args, None, &[], None, &request.env, sandbox, None)
             .map_err(|e| e.to_string())?;
         let made = tokio::time::timeout(Duration::from_secs(60), async {
             let mut backlog = vec![];
@@ -257,6 +260,10 @@ impl PiHarness {
         // under bubblewrap, without Zend's or the plugins' MCP servers and
         // instructions (their files and tokens stay outside).
         sandbox: Option<&crate::sandbox::Sandbox>,
+        // A hidden fork's run ([`zend_proto::HiddenRun`]): the guard first,
+        // Zend's tools from the snapshot, the plugins' servers listed and
+        // stopped, every tool refused.
+        hidden: Option<&zend_proto::HiddenRun>,
     ) -> Result<Process, HarnessError> {
         let exe = self.resolve_executable()?;
         let launch = match sandbox {
@@ -300,7 +307,10 @@ impl PiHarness {
             .stdout(Stdio::piped())
             .stderr(Stdio::piped())
             .kill_on_drop(true);
-        let mut scratch = self::mcp::configure_all(&mut cmd, mcp, extra_mcp)?;
+        let mut scratch = match hidden {
+            Some(run) => Some(self::mcp::configure_hidden(&mut cmd, run, extra_mcp)?),
+            None => self::mcp::configure_all(&mut cmd, mcp, extra_mcp)?,
+        };
         let instructions = instructions
             .map(|list| self::instructions::configure(&mut cmd, &mut scratch, list))
             .transpose()?;
@@ -393,6 +403,14 @@ impl Process {
         self.transport.close_input_for_teardown();
         self.child.shutdown(grace).await;
     }
+}
+/// A hidden run's scope: an absolute folder that exists.
+fn hidden_scope(run: &zend_proto::HiddenRun) -> Result<PathBuf, String> {
+    let scope = PathBuf::from(&run.scope);
+    if !scope.is_absolute() || !scope.is_dir() {
+        return Err(format!("the hidden fork's scope {} is no folder", scope.display()));
+    }
+    Ok(scope)
 }
 /// Whether `request` picks a thinking level (an effort, or thinking off).
 fn thinking_selected(request: &RunRequest) -> bool {
@@ -535,6 +553,21 @@ impl Harness for PiHarness {
         if let Some(sandbox) = &sandbox {
             request.attachments = readable(Some(sandbox), &request.attachments);
         }
+        // A hidden fork ([`zend_proto::HiddenRun`]): strict, in its scope,
+        // in no index, with no Zend server process or token of its own.
+        let hidden = request.fork_from.as_ref().and_then(|native| native.hidden.clone());
+        let strict = hidden.is_some() || request.fork_from.as_ref().is_some_and(|native| native.strict);
+        if let Some(run) = &hidden {
+            if sandbox.is_some() {
+                return Err(HarnessError::Protocol("a hidden fork can't run sandboxed".into()));
+            }
+            if request.resume.is_some() {
+                return Err(HarnessError::Protocol("a hidden fork resumes nothing".into()));
+            }
+            hidden_scope(run).map_err(HarnessError::Protocol)?;
+            store = store.unindexed();
+            request.mcp = None;
+        }
         let mut lost_context = None;
         let mut args = match &request.resume {
             Some(id) => match store.resume_args(id, Path::new(&request.cwd)) {
@@ -566,12 +599,19 @@ impl Harness for PiHarness {
                     args = vec!["--session".into(), file.display().to_string()];
                     fork_made = Some((file, session, native.fallback_prompt));
                 }
+                Err(reason) if strict => {
+                    return Err(HarnessError::Protocol(format!("Pi native fork failed: {reason}")));
+                }
                 Err(reason) => {
                     tracing::warn!(source = %native.session_file, %reason, "Pi native fork failed; sending the copied history instead");
                     request.prompt = native.fallback_prompt;
                     fork_fallback = Some(reason);
                 }
             }
+        }
+        if let Some(run) = &hidden {
+            // Anything Pi would start anew stays in the scope too.
+            args.extend(["--session-dir".into(), run.scope.clone()]);
         }
         if let Some(dir) = store.session_dir()
             && !args.iter().any(|a| a == "--session" || a == "--session-dir")
@@ -588,6 +628,7 @@ impl Harness for PiHarness {
                 Some(&request.instructions),
                 &request.env,
                 controls.sandbox.as_ref(),
+                hidden.as_ref(),
             )
         };
         let mut process = spawn(&args, &request)?;
@@ -612,9 +653,12 @@ impl Harness for PiHarness {
                 Err(_) => Some("Pi did not open the fork within 120s".into()),
             };
             if let Some(reason) = reason {
-                tracing::warn!(fork = %file.display(), %reason, "Pi native fork failed; sending the copied history instead");
                 process.shutdown(self.kill_grace).await;
                 let _ = std::fs::remove_file(&file);
+                if strict {
+                    return Err(HarnessError::Protocol(format!("Pi native fork failed: {reason}")));
+                }
+                tracing::warn!(fork = %file.display(), %reason, "Pi native fork failed; sending the copied history instead");
                 early.clear();
                 request.prompt = fallback;
                 fork_fallback = Some(reason);
@@ -625,12 +669,14 @@ impl Harness for PiHarness {
                 process = spawn(&args, &request)?;
             }
         }
+        let hidden_run = hidden.is_some();
         let (tx, rx) = mpsc::channel(256);
         let kill_grace = self.kill_grace;
         let interrupt_grace = self.interrupt_grace;
         let idle_queue_timeout = self.idle_queue_timeout;
         tokio::spawn(async move {
             let mut runner = Runner {
+                hidden: hidden_run,
                 sandbox,
                 store,
                 interrupted: false,
@@ -720,6 +766,9 @@ struct Delivery {
     opens_turn: bool,
 }
 struct Runner {
+    /// A hidden fork's run: no global setting written, the prompt never
+    /// taken as a command.
+    hidden: bool,
     /// A sandboxed run's confinement: attachments it may inline.
     sandbox: Option<crate::sandbox::Sandbox>,
     extension_commands: HashSet<String>,
@@ -813,6 +862,9 @@ impl Runner {
         .await
     }
     fn control_command(&self, text: &str) -> Option<Value> {
+        if self.hidden {
+            return None;
+        }
         let name = text
             .trim()
             .split_whitespace()
@@ -853,9 +905,12 @@ impl Runner {
         // at the next model step. Pi persists this in its global settings, so
         // select it only while no mode is configured: an explicit choice (the
         // user's, or `/steering` in a chat) is never overwritten.
-        if !self
-            .store
-            .steering_mode_configured(Path::new(&self.request.cwd))
+        // A hidden fork writes no setting of Pi's: it takes one prompt, so
+        // the steering mode means nothing to it.
+        if !self.hidden
+            && !self
+                .store
+                .steering_mode_configured(Path::new(&self.request.cwd))
         {
             self.process
                 .query(json!({"type":"set_steering_mode","mode":"all"}), backlog)
@@ -1657,6 +1712,7 @@ mod tests {
             session_file: source.display().to_string(),
             leaf: "a1".into(),
             fallback_prompt: String::new(),
+            ..Default::default()
         };
         let (file, _) = pi.native_fork(&request, &native, &store, None).await.unwrap();
         assert!(file.starts_with(state.join("sessions")), "{}", file.display());
@@ -1734,6 +1790,7 @@ mod tests {
             session_file: planted.display().to_string(),
             leaf: "a1".into(),
             fallback_prompt: String::new(),
+            ..Default::default()
         };
         assert!(pi.native_fork(&request, &native, &store, None).await.is_err());
         assert_eq!(leftovers(), Vec::<String>::new());

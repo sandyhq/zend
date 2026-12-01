@@ -5642,6 +5642,7 @@ async fn drive_run(
             session_file: native.session_file,
             leaf: native.leaf,
             fallback_prompt: request.prompt.clone(),
+            ..Default::default()
         });
         request.prompt = format!("{bare_prompt}{notes}");
     }

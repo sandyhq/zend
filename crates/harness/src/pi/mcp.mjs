@@ -1,9 +1,18 @@
 // Per-run Zend delegation bridge. No global settings or packages are modified.
+// Hidden mode (a hidden fork, zend_proto::HiddenRun): `snapshot` names a file
+// {name, instructions, tools} read instead of starting a server (no process,
+// no token); `hidden` starts the server, lists its tools and stops it before
+// the first prompt. Either way the tools are registered as they are, so the
+// prompt's prefix stays the source's, and none of them runs.
 import { spawn } from "node:child_process";
+import { readFileSync } from "node:fs";
 import { createInterface } from "node:readline";
 
 export default function (pi) {
-  const config = JSON.parse(process.env.ZEND_PI_MCP);
+  let config = JSON.parse(process.env.ZEND_PI_MCP);
+  const snapshot = config.snapshot ? JSON.parse(readFileSync(config.snapshot, "utf8")) : undefined;
+  if (snapshot) config = {name: snapshot.name, hidden: true};
+  const hidden = config.hidden === true;
   let child, lines, nextId = 0;
   // What the server tells its client to know (MCP `instructions`), carried
   // into the system prompt as a section of its own (zend): pi lists MCP
@@ -50,7 +59,30 @@ export default function (pi) {
       });
     });
   }
+  function register(tools) {
+    for (const tool of tools) {
+      pi.registerTool({
+        name: `${config.name}_${tool.name}`, label: `Zend: ${tool.name}`,
+        description: tool.description, parameters: tool.inputSchema,
+        async execute(_id, args, signal) {
+          if (hidden) throw new Error("This is a hidden fork: it runs no tools.");
+          const result = await rpc("tools/call", {name: tool.name, arguments: args}, signal);
+          if (result.isError) throw new Error(result.content?.filter(c => c.type === "text").map(c => c.text).join("\n") || "Zend tool failed");
+          return {content: result.content, details: result.structuredContent ?? {}};
+        },
+      });
+    }
+  }
+  let registered = false;
   pi.on("session_start", async () => {
+    if (snapshot) {
+      if (!registered) {
+        instructions = typeof snapshot.instructions === "string" ? snapshot.instructions.trim() : "";
+        register(snapshot.tools ?? []);
+        registered = true;
+      }
+      return;
+    }
     close();
     child = spawn(config.command, config.args, {
       env: {...process.env, ...config.env}, stdio: ["pipe", "pipe", "inherit"],
@@ -74,17 +106,9 @@ export default function (pi) {
       instructions = typeof init?.instructions === "string" ? init.instructions.trim() : "";
       child.stdin.write(JSON.stringify({jsonrpc: "2.0", method: "notifications/initialized"}) + "\n");
       const {tools} = await rpc("tools/list", {});
-      for (const tool of tools) {
-        pi.registerTool({
-          name: `${config.name}_${tool.name}`, label: `Zend: ${tool.name}`,
-          description: tool.description, parameters: tool.inputSchema,
-          async execute(_id, args, signal) {
-            const result = await rpc("tools/call", {name: tool.name, arguments: args}, signal);
-            if (result.isError) throw new Error(result.content?.filter(c => c.type === "text").map(c => c.text).join("\n") || "Zend tool failed");
-            return {content: result.content, details: result.structuredContent ?? {}};
-          },
-        });
-      }
+      register(tools);
+      // Hidden: the list is all it needed; the server is gone before any prompt.
+      if (hidden) close();
     } catch (error) {
       close();
       throw error;

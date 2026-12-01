@@ -10,7 +10,11 @@ Files in the working folder change it: `fail-fork` makes RPC `fork` fail,
 `report-file` makes a `--fork` Pi name the file it holds as its session,
 `fail-open` makes Pi exit on a `--session` file that names a parent, and
 `open-other` makes it answer for another session there. Its session
-stats (`/session`) are `reply:/session`, and kept nowhere."""
+stats (`/session`) are `reply:/session`, and kept nowhere. With
+`log-commands` in the working folder each Pi appends its launch to
+`launches.log` (argv, its ZEND_* variables, and the text of each
+`--extension` file) and every command it receives to `commands.log`, one
+JSON line each: the record of what reached Pi (a prompt, a setting)."""
 import json
 import os
 from pathlib import Path
@@ -22,6 +26,25 @@ import uuid
 if '--version' in sys.argv:
     print('0.85.1')
     sys.exit(0)
+
+LOG = Path('log-commands').exists()
+
+def log(name, value):
+    if LOG:
+        with open(name, 'a') as f:
+            f.write(json.dumps(value) + '\n')
+
+def extension_texts():
+    found = {}
+    for at, flag in enumerate(sys.argv):
+        if flag == '--extension' and at + 1 < len(sys.argv):
+            try:
+                found[sys.argv[at + 1]] = Path(sys.argv[at + 1]).read_text()
+            except OSError:
+                found[sys.argv[at + 1]] = None
+    return found
+
+log('launches.log', {'argv': sys.argv[1:], 'env': {k: v for k, v in os.environ.items() if k.startswith('ZEND_')}, 'extensions': extension_texts()})
 
 def arg(flag):
     return sys.argv[sys.argv.index(flag) + 1] if flag in sys.argv else None
@@ -84,6 +107,7 @@ def crash():
 dialog = None
 for line in sys.stdin:
     req = json.loads(line)
+    log('commands.log', req)
     kind = req['type']
     if kind == 'prompt' and req['message'] == '/question':
         dialog = req
