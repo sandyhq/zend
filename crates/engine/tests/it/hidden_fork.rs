@@ -591,3 +591,113 @@ async fn hidden_fork_available_starts_nothing() {
     assert!(!w.core.hidden_forks.scopes_dir().exists() || std::fs::read_dir(w.core.hidden_forks.scopes_dir()).unwrap().next().is_none());
     w.core.shutdown().await;
 }
+
+// ---- P2, docs and child events ----
+
+/// Every doc id the engine has persisted anything for: its snapshots, deltas,
+/// outbox, inbox and sync jobs, read from the database file.
+fn persisted_doc_ids(w: &World) -> Vec<String> {
+    let conn = rusqlite::Connection::open_with_flags(
+        w.core.doc_host.store().path(),
+        rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY,
+    )
+    .unwrap();
+    let mut ids = std::collections::BTreeSet::new();
+    for table in ["snapshots", "snapshot_deltas", "row_deltas", "chat_outbox", "chat_outbox_initialized", "chat_inbox", "chat_sync_jobs"] {
+        let Ok(mut stmt) = conn.prepare(&format!("SELECT DISTINCT doc_id FROM {table}")) else { continue };
+        let rows = stmt.query_map([], |row| row.get::<_, String>(0)).unwrap();
+        ids.extend(rows.flatten());
+    }
+    ids.into_iter().collect()
+}
+
+/// A hidden fork is no chat: no doc id appears in the store (it is saved
+/// whole first, so a late save can't hide one), the chat list is as it was,
+/// and the source's parent is told nothing (no run in it, no new entry),
+/// while the fork runs and after the child-event window has closed.
+#[tokio::test]
+async fn hidden_fork_leaves_no_doc_and_no_child_event() {
+    let w = World::new();
+    let device = w.core.device_id.clone();
+    w.core.workspace.create_chat("parent", None, Some(&device), Some(pi_config()), None).unwrap();
+    w.core
+        .workspace
+        .create_chat_hosted(
+            "src",
+            None,
+            Some(&device),
+            None,
+            Some(pi_config()),
+            None,
+            Some("parent".into()),
+            Some(zend_proto::ChildKind::Subagent),
+        )
+        .unwrap();
+    // Titled, so the auto-titler never starts a run of its own.
+    w.core.workspace.rename_chat("parent", "Parent").unwrap();
+    w.core.workspace.rename_chat("src", "Source").unwrap();
+    w.turn("src", "u1", "say PINEAPPLE").await;
+    w.turn("src", "u2", "say BANANA").await;
+    let window = || tokio::time::sleep(zend_engine::child_events::WINDOW + Duration::from_millis(2500));
+    // The events the two turns caused have been delivered by now.
+    window().await;
+    w.core.doc_host.flush_all();
+
+    let parent_entries = |w: &World| w.core.doc_host.open("parent").unwrap().doc().read_entries().unwrap();
+    let told = |entries: &[zend_doc::SessionMessageEntry]| {
+        entries
+            .iter()
+            .filter(|e| {
+                e.parts.iter().any(|p| {
+                    matches!(p, MessagePart::Text { text, .. } if text.trim_start().starts_with(zend_engine::child_events::EVENT_PREFIX))
+                })
+            })
+            .count()
+    };
+    let docs_before = persisted_doc_ids(&w);
+    let chats_before: Vec<String> = {
+        let mut c: Vec<String> = w.core.workspace.read_chats().unwrap().into_iter().map(|c| c.id).collect();
+        c.sort();
+        c
+    };
+    let parent_before = parent_entries(&w);
+    assert_eq!(docs_before.iter().filter(|d| d.as_str() == "src" || d.as_str() == "parent").count(), 2, "{docs_before:?}");
+
+    // What the session list shows while the fork runs: every chat that has a row.
+    let mut rows = w.core.sessions.watch_sessions();
+    let seen = Arc::new(std::sync::Mutex::new(std::collections::BTreeSet::new()));
+    let watcher = {
+        let seen = seen.clone();
+        tokio::spawn(async move {
+            loop {
+                for s in rows.borrow_and_update().iter() {
+                    seen.lock().unwrap().insert((s.chat_id.clone(), s.status == zend_proto::SessionStatus::Working));
+                }
+                if rows.changed().await.is_err() {
+                    break;
+                }
+            }
+        })
+    };
+
+    w.replies(json!([{"match": "IMPROVE", "text": "better"}]));
+    assert_eq!(w.fork("src", "IMPROVE this").await.unwrap().text, "better");
+    window().await;
+    w.core.doc_host.flush_all();
+
+    assert_eq!(persisted_doc_ids(&w), docs_before, "no new doc id persisted");
+    let mut chats_after: Vec<String> = w.core.workspace.read_chats().unwrap().into_iter().map(|c| c.id).collect();
+    chats_after.sort();
+    assert_eq!(chats_after, chats_before, "no new chat row");
+    let parent_after = parent_entries(&w);
+    assert_eq!(parent_after.len(), parent_before.len(), "nothing was added to the parent's transcript");
+    assert_eq!(told(&parent_after), told(&parent_before), "the parent was told nothing");
+    assert!(!w.core.sessions.turn_in_flight("parent"), "no run started in the parent");
+    watcher.abort();
+    let seen = seen.lock().unwrap().clone();
+    w.core.shutdown().await;
+    let working: Vec<_> = seen.iter().filter(|(_, working)| *working).collect();
+    assert!(working.is_empty(), "no chat showed as working during the fork: {working:?}");
+    let ids: Vec<_> = seen.iter().map(|(id, _)| id.as_str()).collect();
+    assert!(ids.iter().all(|id| *id == "src" || *id == "parent"), "no session row of its own: {ids:?}");
+}
