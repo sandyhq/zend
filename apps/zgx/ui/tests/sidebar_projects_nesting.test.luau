@@ -342,11 +342,20 @@ test("Projects view classes: .session-title on every row, nested and after openi
 	-- (The N done fold is the Projects view's next step's: its rows join
 	-- this test there. Here: every row, nested ones across projects too.)
 	local app = open("child_in_cosmos", "child_on_box", "child_loose")
-	local titles = { "Fix the build", "Sketch the API", "Probe the box", "Loose end", "Write the docs", "Tidy the tests", "Ship the release", "Answer the review", "First in Cosmos" }
-	for _, title in titles do
-		expect(`{title}: {app:count(`{SIDE} >> role:button "{title}" >> .session-title`)}`).to_be(`{title}: 1`)
+	-- (Atlas's three children fill its first five: Tidy the tests behind
+	-- Show 1 more, its row and class there once it's opened.)
+	local titles = { "Fix the build", "Sketch the API", "Probe the box", "Loose end", "Write the docs", "Ship the release", "Answer the review", "First in Cosmos" }
+	local function each(list: { string })
+		for _, title in list do
+			expect(`{title}: {app:count(`{SIDE} >> role:button "{title}" >> .session-title`)}`).to_be(`{title}: 1`)
+		end
+		expect(app:count(`{SIDE} >> .session-title`)).to_be(#list)
 	end
-	expect(app:count(`{SIDE} >> .session-title`)).to_be(#titles)
+	each(titles)
+	app:click(`{SIDE} >> role:button "Show 1 more"`)
+	app:frames(50)
+	table.insert(titles, "Tidy the tests")
+	each(titles)
 	expect(app:error()).to_be_nil()
 end)
 
