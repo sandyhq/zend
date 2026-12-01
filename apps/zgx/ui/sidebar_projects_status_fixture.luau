@@ -99,11 +99,36 @@ command("cosmos_child_asks", function(now: any)
 	table.insert(now.chats, { id = "q1", title = "First in Cosmos", project = "cosmos", device = "mac", updated = NOW - 4 * HOUR, created = NOW - 5 * HOUR, agent = "claude" })
 	table.insert(now.chats, { id = "k1", title = "Sketch the API", project = "cosmos", device = "mac", status = "input", updated = NOW - 90, created = NOW - HOUR, agent = "claude", parent = "a1", child_kind = "session" })
 end)
+-- Cosmos with no session of its own: its only chat is a child of Fix the
+-- build (Atlas) that waits on you.
+command("cosmos_only_child_asks", function(now: any)
+	add_project(now, { id = "cosmos", name = "Cosmos", device = "mac", path = "/work/cosmos", git = true })
+	table.insert(now.chats, { id = "k1", title = "Sketch the API", project = "cosmos", device = "mac", status = "input", updated = NOW - 90, created = NOW - HOUR, agent = "claude", parent = "a1", child_kind = "session" })
+end)
 -- Write the docs asleep, waking in 45 minutes.
 command("docs_asleep", function(now: any)
 	for _, c in now.chats do
 		if c.id == "a2" then
 			c.sleep_until = NOW + 45 * 60
+		end
+	end
+end)
+
+-- Tidy the tests (the oldest of Atlas, last moved two hours ago) asleep,
+-- waking in two minutes.
+command("tidy_asleep_soon", function(now: any)
+	for _, c in now.chats do
+		if c.id == "a3" then
+			c.sleep_until = NOW + 120
+		end
+	end
+end)
+-- Write the docs asleep, waking in 45 minutes, and finished unseen.
+command("docs_asleep_done", function(now: any)
+	for _, c in now.chats do
+		if c.id == "a2" then
+			c.sleep_until = NOW + 45 * 60
+			c.status = "done"
 		end
 	end
 end)

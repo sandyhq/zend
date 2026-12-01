@@ -431,20 +431,42 @@ it lists all projects. `list_harnesses {device?}` and
 `list_models {harness, device?}` query the selected host with `targetDeviceId`;
 without `device` they retain the local engine catalogs.
 
-For creation, project alone determines the host. Device alone creates a session
-without a project on that device. With both, the project is resolved **within**
-the selected device, and a project id belonging to another device is rejected.
-Neither argument means a projectless session on the local engine. Repeated names
-or paths are errors with candidate ids and devices; use ids from discovery.
+For creation, one rule picks the project and the host, in this order:
 
-Without project, a child takes its parent's project: `create_chat` (and each request
-in `create_chats`) with a parent, the explicit `parent` or the origin chat, and no
-`project` creates the child in the parent's project and, without `cwd`, in that
-project's root folder (before: no project, a scratch folder). The device follows the
-project. An explicit `project` wins and an explicit `cwd` stays the folder. A
-standalone chat (`kind: "chat"`), a Cloud chat (`cloud: true`) and a call whose
-`device` doesn't hold the parent's project take none, as before. The result's
-`projectInherited` says which happened.
+1. An explicit `project` decides the host and wins. With `device` too, the
+   project is resolved **within** that device, and a project id belonging to
+   another device is rejected.
+2. Without project, a child takes its parent's project: `create_chat` (and each
+   request in `create_chats`) with a parent, the explicit `parent` or the origin
+   chat, and no `project` creates the child in the parent's project. The device
+   follows the project. A standalone chat (`kind: "chat"`), a Cloud chat
+   (`cloud: true`) and a call whose `device` doesn't hold the parent's project
+   take none, and fall to 3. The result's `projectInherited` says which happened.
+3. Otherwise there is no project: `device` alone creates a session without a
+   project on that device, and neither argument creates one on the local engine.
+
+Repeated names or paths are errors with candidate ids and devices; use ids from
+discovery.
+
+The folder follows the project the same way, and who asks decides what a `cwd`
+may do:
+
+- On the local engine, an inherited project starts the child in that project's
+  root folder, without `cwd` (before: no project, a scratch folder); an explicit
+  `cwd` is the folder (a hand-made worktree, for example). With no project at
+  all the child works in a scratch folder.
+- A server's chat (a restricted peer, `sessions.run` grants only) can't send a
+  `cwd` at all: the peer gate refuses it, and the child runs in its project's
+  registered folder, never one from the request. A child of a sandboxed chat
+  stays confined to its parent's folder, in its parent's project only; any other
+  chat without the grant `sessions.run.unconfined:<project>` gets a working copy
+  of the project in Zend's data, not the owner's folder.
+- A peer holding the full grant that is not an agent in a server's chat (the
+  window on another device) may send a `cwd`; it is refused only inside Zend's
+  own data folders, and it needs no further unconfined grant.
+
+(Read from `crates/engine/src/rpc/peer_gate.rs`, `createChat` and
+`peer_create_chat_full`; not run against a live paired peer.)
 
 Before writing, creation checks the chosen engine's harness catalog, chooses
 its connected default (Claude Code when connected, otherwise the first connected

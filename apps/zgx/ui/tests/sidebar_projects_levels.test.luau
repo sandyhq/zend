@@ -149,6 +149,45 @@ test("Projects view P6: a second device through only a cross-device child brings
 	expect(app:error()).to_be_nil()
 end)
 
+-- How many rows the list shows under that label.
+local function times(app: any, label: string): number
+	local n = 0
+	for _, r in rows(app) do
+		if r.label == label then
+			n += 1
+		end
+	end
+	return n
+end
+
+test("Projects view P6: two devices of one name are two devices: the level is there", function()
+	local app = open("one_device")
+	expect(shows(app, "MacBook Pro")).to_be(false)
+	-- A second computer with the same name, another id (a top-level chat).
+	app:command("top_on_namesake")
+	app:frames(60)
+	-- Atlas's two device groups, both named alike, and Borealis's one (all
+	-- on this computer in this fixture).
+	expect(times(app, "MacBook Pro")).to_be(3)
+	expect(saved(app)).to_be("project,device")
+	expect(app:error()).to_be_nil()
+end)
+
+test("Projects view P6: a namesake device through only a cross-device child brings the level back", function()
+	local app = open("one_device")
+	app:command("child_on_namesake")
+	app:frames(60)
+	-- (The child stands under its parent, on this computer's group; it names
+	-- its own device, which another id makes another device.) The level's
+	-- headers: Atlas's and Borealis's one device each.
+	expect(times(app, "MacBook Pro")).to_be(2)
+	local list = seq(app, { "Fix the build", "Probe the namesake", "Write the docs" })
+	expect(names(list)).to_be("Fix the build,Probe the namesake,Write the docs")
+	expect(list[2].lead > list[1].lead).to_be(true)
+	expect(second(app, "Probe the namesake")).to_be("MacBook Pro")
+	expect(app:error()).to_be_nil()
+end)
+
 test("Projects view P6: device-only on one device lists flat", function()
 	local app = open("one_device")
 	app:set_state(K .. "shell_sidebar_organize", { "device" })

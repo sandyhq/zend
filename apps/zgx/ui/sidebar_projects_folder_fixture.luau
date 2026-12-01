@@ -58,4 +58,15 @@ command("home_kid", function(now: any)
 	table.insert(now.chats, { id = "k2", title = "Home kid", project = "atlas", device = "mac", branch = "home/branch", cwd = "/work/atlas", updated = NOW - 400, created = NOW - HOUR, agent = "claude", parent = "a2", child_kind = "session" })
 end)
 
+-- Old experiment (archived, Atlas) worked in a worktree of Atlas; Old
+-- sketch (archived) in Atlas's own folder.
+command("archived_folders", function(now: any)
+	for _, c in now.archived do
+		if c.id == "z1" then
+			c.cwd = "/work/atlas-wt/old-experiment"
+		end
+	end
+	table.insert(now.archived, { id = "z9", title = "Old sketch", project = "atlas", device = "mac", cwd = "/work/atlas", updated = NOW - 60 * HOUR, created = NOW - 70 * HOUR, agent = "claude" })
+end)
+
 return node

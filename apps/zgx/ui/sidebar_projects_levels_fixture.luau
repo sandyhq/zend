@@ -43,4 +43,16 @@ command("child_on_box", function(now: any)
 	table.insert(now.chats, { id = "k2", title = "Probe the box", project = "atlas", device = "box", updated = NOW - 100, created = NOW - HOUR, agent = "claude", parent = "a1", child_kind = "session" })
 end)
 
+-- A second computer named as this one is (another id, the same name "MacBook
+-- Pro"), with a top-level session of Atlas on it.
+command("top_on_namesake", function(now: any)
+	table.insert(now.devices, { id = "mac2", name = "MacBook Pro", platform = "macos", here = false, online = true })
+	table.insert(now.chats, { id = "t2", title = "Namesake job", project = "atlas", device = "mac2", updated = NOW - 100, created = NOW - HOUR, agent = "claude" })
+end)
+-- The same computer, a child of Fix the build run on it.
+command("child_on_namesake", function(now: any)
+	table.insert(now.devices, { id = "mac2", name = "MacBook Pro", platform = "macos", here = false, online = true })
+	table.insert(now.chats, { id = "k3", title = "Probe the namesake", project = "atlas", device = "mac2", updated = NOW - 100, created = NOW - HOUR, agent = "claude", parent = "a1", child_kind = "session" })
+end)
+
 return node

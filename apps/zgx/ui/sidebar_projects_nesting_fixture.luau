@@ -78,4 +78,13 @@ command("child_of_six_asks", function(now: any)
 	end
 end)
 
+-- A child of Write the docs (Atlas, idle), waiting on you, in Atlas too.
+command("child_asks_in_atlas", function(now: any)
+	table.insert(now.chats, { id = "k6", title = "Asks in Atlas", project = "atlas", device = "mac", status = "input", updated = NOW - 70, created = NOW - HOUR, agent = "claude", parent = "a2", child_kind = "session" })
+end)
+-- A child of Sketch the API (itself a child of Fix the build), in Cosmos.
+command("grandchild_in_cosmos", function(now: any)
+	table.insert(now.chats, { id = "g1", title = "Grand child", project = "cosmos", device = "mac", updated = NOW - 95, created = NOW - HOUR, agent = "claude", parent = "k1", child_kind = "session" })
+end)
+
 return node

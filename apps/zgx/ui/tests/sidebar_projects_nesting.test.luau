@@ -302,8 +302,9 @@ test("Projects view P2: a parent paged past Show more takes its children; a chil
 	local app = open("crowd_atlas_with_child")
 	local labels = with(ATLAS, "Atlas 1", "Atlas 2", "Atlas 3", "Atlas 4", "Atlas 5", "Atlas 6", "Child of six", "Cosmos", "Show 5 more", "Show 3 more")
 	-- Its first five, then the rest with Atlas 6's child (Cosmos's only
-	-- session, standing in Atlas: no Cosmos header).
-	expect(names(seq(app, labels))).to_be("Atlas,Fix the build,Write the docs,Tidy the tests,Atlas 1,Atlas 2,Show 5 more")
+	-- session, standing in Atlas: Cosmos, a real project, keeps its header
+	-- after Atlas's rows, with none of its own: it counts the child, P4).
+	expect(names(seq(app, labels))).to_be("Atlas,Fix the build,Write the docs,Tidy the tests,Atlas 1,Atlas 2,Show 5 more,Cosmos")
 	app:click(`{SIDE} >> role:button "Show 5 more"`)
 	app:frames(50)
 	expect_under(app, labels, "Atlas 6", "Child of six")
@@ -313,7 +314,7 @@ test("Projects view P2: a parent paged past Show more takes its children; a chil
 	-- It waits on you: shown past the five, under its parent, shown with it.
 	app:command("child_of_six_asks")
 	app:frames(50)
-	expect(names(seq(app, labels))).to_be("Atlas,Fix the build,Write the docs,Tidy the tests,Atlas 1,Atlas 2,Atlas 6,Child of six,Show 3 more")
+	expect(names(seq(app, labels))).to_be("Atlas,Fix the build,Write the docs,Tidy the tests,Atlas 1,Atlas 2,Atlas 6,Child of six,Show 3 more,Cosmos")
 	expect_under(app, labels, "Atlas 6", "Child of six")
 	expect(app:error()).to_be_nil()
 end)
@@ -345,6 +346,30 @@ test("Projects view P2: the collapsed rail lists as today", function()
 	expect(cosmos:find('button "Sketch the API"', 1, true) ~= nil).to_be(true)
 	expect(cosmos:find('button "First in Cosmos"', 1, true) ~= nil).to_be(true)
 	expect(cosmos:find("Child of Fix the build", 1, true) ~= nil).to_be(true)
+	expect(app:error()).to_be_nil()
+end)
+
+test("Projects view P2: a child kept visible in a folded group names its parent", function()
+	local app = open("child_asks_in_atlas")
+	-- (Open, it stands under its parent, which says so.)
+	expect_under(app, with(ATLAS, "Asks in Atlas"), "Write the docs", "Asks in Atlas")
+	expect(second(app, "Asks in Atlas"):find("Child of", 1, true)).to_be_nil()
+	-- Atlas folded: Write the docs (idle) goes, Asks in Atlas (waiting) stays,
+	-- on its own, so it names its parent.
+	app:click(`{SIDE} >> role:button "Atlas"`)
+	app:frames(40)
+	expect(shows(app, "Write the docs")).to_be(false)
+	expect(shows(app, "Asks in Atlas")).to_be(true)
+	expect(second(app, "Asks in Atlas")).to_be("Child of Write the docs")
+	expect(app:error()).to_be_nil()
+end)
+
+test("Projects view P2: a child of a child stands flat and names its parent", function()
+	local app = open("child_in_cosmos", "grandchild_in_cosmos")
+	-- Sketch the API (a child itself) nests nothing: Grand child stands on
+	-- its own, so it names its parent, not standing under it.
+	expect(shows(app, "Grand child")).to_be(true)
+	expect(second(app, "Grand child"):find("Child of Sketch the API", 1, true) ~= nil).to_be(true)
 	expect(app:error()).to_be_nil()
 end)
 
