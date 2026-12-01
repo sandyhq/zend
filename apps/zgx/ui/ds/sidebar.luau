@@ -517,13 +517,6 @@ return ui.component(function(props: Props): Node
 			end
 		end
 	end)
-	-- Its grouping as a key ("project>device"; "none"), followed or read.
-	local function by_now(): Organize
-		return SessionRow.organize_key(organize:get())
-	end
-	local function by_peek(): Organize
-		return SessionRow.organize_key(organize:peek())
-	end
 	-- The Activity view on (followed, or read).
 	local function act_now(): boolean
 		return props.activity ~= nil and props.activity:get() == true
@@ -567,12 +560,15 @@ return ui.component(function(props: Props): Node
 		pinned_ids: { string },
 		everything: { Session },
 		devices: { string },
+		-- (Whether the sessions listed, pinned ones too, run on one device
+		-- at most: the Projects tree then has no device level.)
+		one_device: boolean,
 		here: string?,
 	}
 	local index = ui.computed(function(): Index
 		local projects = follow(props.projects, {} :: { Project })
 		local here: string? = follow(props.here, nil :: string?)
-		local out: Index = { projects = projects, project_of = {}, by_project = {}, by_id = {}, pinned_ids = {}, everything = {}, devices = {}, here = here }
+		local out: Index = { projects = projects, project_of = {}, by_project = {}, by_id = {}, pinned_ids = {}, everything = {}, devices = {}, one_device = true, here = here }
 		for _, p in projects do
 			out.by_project[p.id] = p
 			for _, s in p.sessions do
@@ -602,8 +598,45 @@ return ui.component(function(props: Props): Node
 				table.insert(out.devices, d)
 			end
 		end
+		-- (The devices of everything listed: a project's sessions and the
+		-- pinned ones, before any child is put in its parent's group.
+		-- Distinct as the sessions name them, which is how the device
+		-- groups are told apart.)
+		local on: { [string]: boolean } = {}
+		local count = 0
+		for _, s in out.by_id do
+			local d = s.device or UNKNOWN
+			if not on[d] then
+				on[d] = true
+				count += 1
+			end
+		end
+		out.one_device = count <= 1
 		return out
 	end)
+	-- Its grouping as a key ("project>device"; "none"), followed or read:
+	-- the saved Organize less its device level while every session listed
+	-- runs on one device (a lone device header says nothing; device alone,
+	-- one flat list). The saved Organize itself, and the view menu's rows
+	-- that show it, never change.
+	local function without_lone_device(v: any, one_device: boolean): Organize
+		if not one_device then
+			return SessionRow.organize_key(v)
+		end
+		local kept: { string } = {}
+		for _, l in SessionRow.levels(v) do
+			if l ~= "device" then
+				table.insert(kept, l)
+			end
+		end
+		return SessionRow.organize_key(kept)
+	end
+	local function by_now(): Organize
+		return without_lone_device(organize:get(), index:get().one_device)
+	end
+	local function by_peek(): Organize
+		return without_lone_device(organize:peek(), index:peek().one_device)
+	end
 	local function project_of(id: string): Project?
 		return index:get().project_of[id]
 	end
@@ -791,7 +824,10 @@ local places: State<Places> = props.places or ui.use_state({ pinned = pinned_ids
 		end
 		-- (In no project, the chats in none's group, nothing to name.)
 		local named_project = if p and not (other_project and p.icon) then p.name else nil
-		return SessionRow.detail(named_project, s.device, s.branch, row_by, details.location:get(), details.branch:get())
+		-- (One device in the list: no row names it, nor does a group.
+		-- Activity's rows do: one list.)
+		local device = if not act_now() and index:get().one_device then nil else s.device
+		return SessionRow.detail(named_project, device, s.branch, row_by, details.location:get(), details.branch:get())
 	end
 	-- A session's height: regular, two lines while it has a second to show.
 	local function session_h(s: Session, by: Organize, flat_only: boolean?): number
@@ -4961,6 +4997,8 @@ fn layer(input:LayerInput)->vec4<f32> {
 	-- closes on it); what shows, toggles (it stays open, for several); then
 	-- compact, and a new section of your own.
 	local view_open = ui.use_state(false)
+	-- (Between the view switch and the options button, at the header's right.)
+	local VIEW_GAP = 2
 	-- (The menu is built as it opens: its words, read then, are the locale's.
 	-- Each row's `label` its message's key.)
 	-- (`off`: out of reach, as what Activity stands aside from is while it's on.)
@@ -5011,6 +5049,26 @@ fn layer(input:LayerInput)->vec4<f32> {
 			view_open:set(true)
 		end,
 	}
+	-- The Projects view: one button beside it, switching Activity and
+	-- Projects and back (the same state the menu's Activity row sets; held
+	-- lit while Projects shows). Only where the caller has an Activity view.
+	local view_switch: Node? = nil
+	if props.activity then
+		local on = props.activity :: State<boolean>
+		view_switch = IconButton {
+			id = "sidebar-view-switch",
+			icon = "folder",
+			label = locale.t("ds.sidebar.view.projects"),
+			tooltip = locale.s("ds.sidebar.view.projects"),
+			tone = "bar",
+			lit = function(): boolean
+				return on:get() ~= true
+			end,
+			on_click = function()
+				on:set(not on:peek())
+			end,
+		}
+	end
 	local view_menu = ui.popover(Glass.style({
 		open = view_open,
 		anchor = view_trigger,
@@ -5574,7 +5632,7 @@ fn layer(input:LayerInput)->vec4<f32> {
 					return ui.raw(TitleBar.controls_end() - 10 + 8 - 5, "past the title bar's controls, by its group gap")
 				end
 				local button = (ui.theme.get("zend.icon_button.md") :: number?) or 24
-				return room() - PAD - button
+				return room() - PAD - button - (if view_switch then button + VIEW_GAP else 0)
 			end,
 			top = if props.top
 				then function(): number
@@ -5585,7 +5643,7 @@ fn layer(input:LayerInput)->vec4<f32> {
 			pointer_events = function()
 				return if collapsed:get() then "none" else "auto"
 			end,
-			view_menu,
+			ui.row { gap = ui.raw(VIEW_GAP, "a hairline between two bar buttons"), items = "center", view_switch, view_menu },
 		},
 		-- A hairline down its right, between it and what it opens, full
 		-- height (stronger under the pointer at its edge, and as it's
