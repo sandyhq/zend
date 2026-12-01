@@ -90,6 +90,8 @@ Risks: the owner's own Pi extensions load in the fork (they define part of the p
 
 - yes to the change at fd4d74ea: owner, 2026-12-01: "Yes (recommended)"
 
+- yes to the change at d9ce2ffc: owner, 2026-12-01: "Local only, button next (recommended)"
+
 <!-- - yes to the proposal at <sha>: owner, <date>: "<words>" -->
 
 ## Where it stands
