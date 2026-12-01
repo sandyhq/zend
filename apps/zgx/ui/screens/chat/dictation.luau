@@ -63,6 +63,17 @@ local function op(name: string, args: any?)
 	a.op = name
 	ui.call("dictation.call", a):after(function() end, function() end)
 end
+-- An op that says words are in a draft (`inserted`, `cancel` delivered:
+-- not offered again), a moment later: the draft's state hears of a paste
+-- after the effect that pastes, and the host saves every draft to disk
+-- before it marks the recording (src/dictation.rs), so a crash right after
+-- never loses words that are no longer offered. (`serial`: a cancel of a
+-- recording that has gone since ends no newer one.)
+local function once_in_draft(name: string, args: { [string]: any })
+	ui.after(0, function()
+		op(name, args)
+	end)
+end
 toast.action("dictation.retry", function()
 	op("retry")
 end)
@@ -171,7 +182,7 @@ end
 local function settle(l: any)
 	if not l.done or l.used < #(M.texts:peek().items or {}) then return end
 	live = nil
-	op("cancel", { delivered = true })
+	once_in_draft("cancel", { delivered = true, serial = l.serial })
 	if l.send then
 		ui.after(0, function()
 			local b = find(l.target)
@@ -192,7 +203,7 @@ local function pump()
 		local item = items[l.used + 1]
 		if not insert(l, b, item) then return end
 		l.used += 1
-		op("inserted", { serial = l.serial, index = item.index })
+		once_in_draft("inserted", { serial = l.serial, index = item.index })
 	end
 	settle(l)
 end
@@ -623,12 +634,12 @@ ui.effect(function()
 				if binding == p.binding and binding.key() == p.key and not binding.blocked() and binding.value:peek() == expected then
 					binding.send()
 				end
-				op("cancel", { delivered = true })
+				op("cancel", { delivered = true, serial = p.serial })
 			end)
 			return
 		end
 		-- The words are in the draft: its audio is kept a week, not offered again.
-		op("cancel", { delivered = true })
+		once_in_draft("cancel", { delivered = true, serial = p.serial })
 	elseif s.phase == "failed" or s.phase == "cancelled" then
 		pending = nil
 		if s.phase == "failed" then say(s.error) end
