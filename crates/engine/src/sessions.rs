@@ -1156,6 +1156,45 @@ impl SessionsEngine {
         crate::peer_chats::PeerChats::new(self.inner.journal.dir())
     }
 
+    /// Where a hidden fork of `chat_id` ([`crate::hidden_fork`]) reads the
+    /// Zend tools a run of it would be given, as [`Inner::zend_mcp`] decides
+    /// them: `Ok(None)` when a run gets no Zend server at all, the engine's
+    /// endpoint and the run's own origin (chat, device, side chats only,
+    /// waits) when it serves one, and an error when a run would get the
+    /// stdio server, whose list can't be read in this process.
+    pub(crate) fn hidden_fork_mcp(
+        &self,
+        chat_id: &str,
+        harness_id: HarnessId,
+        waits: bool,
+    ) -> Result<Option<(Arc<zend_mcp::http::McpHttpServer>, zend_mcp::Origin)>, &'static str> {
+        if crate::managed::mcp_executable().is_none() {
+            return Ok(None);
+        }
+        let endpoint = lock(&self.inner.mcp_endpoint).clone();
+        match endpoint {
+            Some(endpoint) => Ok(Some((
+                endpoint,
+                zend_mcp::Origin {
+                    chat_id: Some(chat_id.to_owned()),
+                    device_id: Some(self.inner.device_id.clone()),
+                    side_chats_only: self.inner.side_chats_only(chat_id, harness_id),
+                    waits_on_background: waits,
+                },
+            ))),
+            None if self.inner.ipc_port.load(std::sync::atomic::Ordering::Relaxed) != 0 => {
+                Err("Zend's tools for this chat come from a separate server this engine can't read them from")
+            }
+            None => Ok(None),
+        }
+    }
+
+    /// Whether `path` lies in a paired server's working copy
+    /// ([`crate::peer_copies`]).
+    pub(crate) fn in_peer_copy(&self, path: &std::path::Path) -> bool {
+        self.inner.copies().is_some_and(|copies| copies.holds(path))
+    }
+
     /// Local experimental bootstrap. No Submit, empty user entry or title request.
     pub async fn start_idle(
         &self,
