@@ -5643,7 +5643,7 @@ fn layer(input:LayerInput)->vec4<f32> {
 			pointer_events = function()
 				return if collapsed:get() then "none" else "auto"
 			end,
-			ui.row { gap = VIEW_GAP, items = "center", view_switch, view_menu },
+			ui.row { gap = ui.raw(VIEW_GAP, "a hairline between two bar buttons"), items = "center", view_switch, view_menu },
 		},
 		-- A hairline down its right, between it and what it opens, full
 		-- height (stronger under the pointer at its edge, and as it's
