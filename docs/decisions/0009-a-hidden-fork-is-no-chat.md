@@ -1,4 +1,4 @@
-# ADR 0008: A hidden fork is no chat, and reads Zend's tools in the engine
+# ADR 0009: A hidden fork is no chat, and reads Zend's tools in the engine
 
 - Status: Accepted
 - Date: 2026-12-01

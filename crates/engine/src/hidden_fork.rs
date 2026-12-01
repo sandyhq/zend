@@ -1,4 +1,4 @@
-//! A hidden fork of a chat (plans/improve-prompt, D3-D8; ADR 0008): one
+//! A hidden fork of a chat (plans/improve-prompt, D3-D8; ADR 0009): one
 //! instruction run on a native copy of a Pi chat's session, with the chat's
 //! own model, settings, system prompt and tool list, so the provider's cache
 //! of that chat serves it, and nothing of it is left anywhere.

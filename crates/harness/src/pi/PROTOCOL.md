@@ -106,7 +106,7 @@ bridge with `hidden: true` (initialize, `tools/list`, stop, at
 exactly as a normal run registers it, so the request's tool list and system
 prompt equal the source's; each `execute` throws.
 
-The engine's caller is `crates/engine/src/hidden_fork.rs` (ADR 0008). It
+The engine's caller is `crates/engine/src/hidden_fork.rs` (ADR 0009). It
 makes the scope `<data>/hidden-forks/<uuid>/`, writes the snapshot there
 (`zend-tools.json`, the chat's Zend instructions and `tools/list` read from
 the engine's own MCP endpoint with a grant it drops once read), forks at the
