@@ -25,7 +25,7 @@
 --                                         group's trunk
 --   SessionRow.pager_lead(whole)          "Show N more"'s chevron
 --   SessionRow.pager_words(says)          and its words
---   SessionRow.header_words(name, count, folded, trail?)
+--   SessionRow.header_words(name, count, folded, trail?, trail_shown?, marks?)
 --                                         a group header's name, and folded
 --                                         how many it holds
 --   SessionRow.tile(inside, badge?)       a group's tile, a badge for the most
@@ -539,7 +539,9 @@ end
 -- A group header's words: its name, and folded, how many it holds (in
 -- `trail`'s place while that shows: a project's new chat under the
 -- pointer).
-function M.header_words(name: () -> string, count: () -> string, folded: () -> boolean, trail: Node?, trail_shown: (() -> boolean)?): Node
+-- (`marks`: what a project's sessions are in, open or folded, drawn before
+-- the folded count: the sidebar's counts of waits, failures, finished and woke.)
+function M.header_words(name: () -> string, count: () -> string, folded: () -> boolean, trail: Node?, trail_shown: (() -> boolean)?, marks: Node?): Node
 	return M.line(
 		FadeText {
 			name,
@@ -551,6 +553,7 @@ function M.header_words(name: () -> string, count: () -> string, folded: () -> b
 		ui.row {
 			shrink = 0,
 			items = "center",
+			marks,
 			ui.show(function(): boolean
 				return folded() and not (trail_shown ~= nil and trail_shown())
 			end, M.hint(count)),
