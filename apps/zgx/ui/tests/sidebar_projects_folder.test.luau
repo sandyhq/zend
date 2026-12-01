@@ -75,6 +75,16 @@ test("Projects view P8: compact rows show the folder only on a second line they 
 	expect(app:error()).to_be_nil()
 end)
 
+test("Projects view P8: an archived row names its folder too", function()
+	local app = open(false, "folders", "archived_folders")
+	app:set_state(K .. "shell_sidebar_show_archived", true)
+	app:frames(40)
+	expect(second(app, "Old experiment")).to_be("MacBook Pro · old-experiment")
+	-- (In its project's folder: nothing more.)
+	expect(second(app, "Old sketch")).to_be("MacBook Pro")
+	expect(app:error()).to_be_nil()
+end)
+
 test("Activity unchanged: rows name no worktree folder", function()
 	local app = open(false, "folders", "flat_kid", "idle_worktree")
 	app:set_state(ACTIVITY, true)
