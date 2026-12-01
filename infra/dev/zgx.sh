@@ -17,6 +17,7 @@ here="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 lock="$here/../../apps/zgx/Cargo.lock"
 rev="$(sed -n 's|^source = "git+https://github.com/sandyhq/zengx?rev=[0-9a-f]*#\([0-9a-f]*\)"$|\1|p' "$lock" | sort -u)"
 [ "$(printf '%s\n' "$rev" | grep -c .)" = 1 ] || { echo "zgx.sh: apps/zgx/Cargo.lock: want one sandyhq/zengx commit, found: $rev" >&2; exit 1; }
+[[ "$rev" =~ ^[0-9a-f]{40}$ ]] || { echo "zgx.sh: apps/zgx/Cargo.lock: the sandyhq/zengx commit must be a full 40-digit hex id, found: $rev" >&2; exit 1; }
 base=/opt/target/zgx-cli
 bin="$base/$rev/bin/zgx"
 if [ ! -x "$bin" ]; then
@@ -28,6 +29,7 @@ if [ ! -x "$bin" ]; then
       echo "zgx.sh: installing the zgx CLI at sandyhq/zengx $rev (once per target volume)" >&2
       tmp="$base/.root-$rev-$$"
       rm -rf "$tmp"
+      trap 'rm -rf "$tmp"' EXIT   # a failed or interrupted install leaves no half-built folder
       CARGO_TARGET_DIR="$base/.build" cargo install --locked \
         --git https://github.com/sandyhq/zengx --rev "$rev" \
         zgx-script --bin zgx --features inspect --root "$tmp" >&2
