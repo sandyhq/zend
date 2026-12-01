@@ -37,11 +37,13 @@ echo "node $(node --version)"
 
 install() {
   local v=$1 dir="$root/target/pi-check/$1"
-  if [ ! -x "$dir/node_modules/.bin/pi" ]; then
-    mkdir -p "$dir"
+  if [ ! -e "$dir/.installed" ]; then
+    rm -rf "$dir" && mkdir -p "$dir"
     printf '{"name":"pi-check","private":true}\n' >"$dir/package.json"
-    (cd "$dir" && COREPACK_ENABLE_DOWNLOAD_PROMPT=0 corepack pnpm add --silent "@earendil-works/pi-coding-agent@$v") >&2 ||
-      { echo "setup: installing Pi $v failed" >&2; exit 2; }
+    # No dependency's build script runs (Pi needs none): pnpm only notes them.
+    (cd "$dir" && COREPACK_ENABLE_DOWNLOAD_PROMPT=0 corepack pnpm add --silent --config.strict-dep-builds=false \
+      "@earendil-works/pi-coding-agent@$v") >&2 || { echo "setup: installing Pi $v failed" >&2; exit 2; }
+    touch "$dir/.installed"
   fi
   echo "$dir/node_modules/.bin/pi"
 }
