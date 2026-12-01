@@ -762,14 +762,13 @@ async fn hidden_fork_symlinked_scopes_dir_is_not_followed() {
 }
 
 /// HF2: the run's deadline and its cancel cover the preparation: a run
-/// waiting on an update of Pi ends on time, starting nothing.
+/// waiting for the device's run environment (its logins, up to 60 s) ends
+/// on time, starting nothing.
 #[tokio::test]
 async fn hidden_fork_deadline_covers_preparation() {
     let w = World::new();
     w.source().await;
-    let held = tokio::time::timeout(Duration::from_secs(10), w.core.registry.update_lease(HarnessId::Pi))
-        .await
-        .expect("no run holds Pi");
+    w.core.registry.expect_run_environment();
     let launches = w.hidden_launches().len();
     let started = std::time::Instant::now();
     let ended = tokio::time::timeout(
@@ -777,7 +776,7 @@ async fn hidden_fork_deadline_covers_preparation() {
         w.fork_with("src", "IMPROVE", Duration::from_millis(500), 20_000, CancellationToken::new()),
     )
     .await
-    .expect("the deadline ends a run waiting on an update");
+    .expect("the deadline ends a run waiting for its environment");
     assert_eq!(ended, Err(HiddenForkError::Timeout));
     assert!(started.elapsed() < Duration::from_secs(5), "{:?}", started.elapsed());
     let cancel = CancellationToken::new();
@@ -788,7 +787,6 @@ async fn hidden_fork_deadline_covers_preparation() {
     assert_eq!(ended, Err(HiddenForkError::Cancelled));
     assert_eq!(w.hidden_launches().len(), launches, "no Pi started");
     eventually("no scope left", Duration::from_secs(5), || scopes_left(&w).is_empty()).await;
-    drop(held);
     w.core.shutdown().await;
 }
 
@@ -956,5 +954,27 @@ async fn hidden_fork_limits_are_clamped() {
     w.replies(json!([{"match": "IMPROVE", "text": "fine"}]));
     let reply = w.fork_with("src", "IMPROVE", Duration::MAX, usize::MAX, CancellationToken::new()).await;
     assert_eq!(reply.unwrap().text, "fine");
+    w.core.shutdown().await;
+}
+
+/// HF7: preflight refuses what run refuses, for the same reason, starting
+/// nothing; available agrees.
+#[tokio::test]
+async fn hidden_fork_preflight_same_as_run() {
+    let w = World::new();
+    w.chat("fresh");
+    w.core.workspace.create_chat("elsewhere", None, Some("another-device"), Some(pi_config()), None).unwrap();
+    for (chat, reason) in [("fresh", "no_turn"), ("elsewhere", "remote_unpaired"), ("nope", "unknown_chat")] {
+        let checked = w.core.hidden_forks.preflight(chat).await.expect_err("preflight refuses");
+        assert_eq!(checked.reason, reason, "{checked:?}");
+        refused(&w, chat, reason).await;
+    }
+    w.source().await;
+    w.core.sessions.set_ipc_port(1);
+    let checked = w.core.hidden_forks.preflight("src").await.expect_err("no tool list");
+    assert_eq!(checked.reason, "no_tool_list");
+    refused(&w, "src", "no_tool_list").await;
+    w.core.sessions.set_ipc_port(0);
+    assert_eq!(w.core.hidden_forks.preflight("src").await, Ok(()));
     w.core.shutdown().await;
 }

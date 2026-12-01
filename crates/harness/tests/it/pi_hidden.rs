@@ -480,3 +480,34 @@ async fn hidden_fork_interrupt_during_startup_reaps_the_tree() {
     assert!(!alive(pi), "the fork's Pi is reaped");
     assert!(!alive(orphan), "what the fork's Pi started is gone");
 }
+
+/// HF8 (lead): the fork's copy gains only its one turn: the source's
+/// entries as they were, then the instruction's user message and what
+/// answered it; no compaction, context edit or other entry.
+#[tokio::test]
+async fn hidden_fork_copy_gains_only_the_turn() {
+    let w = World::new();
+    let events = w.run(request(w.path(), "improve", Some(w.hidden(None)))).await;
+    assert_eq!(reply(&events), "reply:improve");
+    let kept: Vec<PathBuf> = std::fs::read_dir(&w.scope)
+        .unwrap()
+        .flatten()
+        .map(|e| e.path())
+        .filter(|p| p.is_file() && p.extension().is_some_and(|x| x == "jsonl"))
+        .collect();
+    assert_eq!(kept.len(), 1, "{kept:?}");
+    let lines = |file: &Path| -> Vec<Value> {
+        std::fs::read_to_string(file).unwrap().lines().map(|l| serde_json::from_str(l).unwrap()).collect()
+    };
+    let source = lines(&w.source);
+    let fork = lines(&kept[0]);
+    assert_ne!(fork[0]["id"], source[0]["id"], "the fork is a session of its own");
+    assert_eq!(fork[1..source.len()], source[1..], "the source's entries, as they were");
+    let added = &fork[source.len()..];
+    assert!(added.iter().all(|e| e["type"] == "message"), "only messages: {added:?}");
+    let users: Vec<&Value> = added.iter().filter(|e| e["message"]["role"] == "user").collect();
+    assert_eq!(users.len(), 1, "{added:?}");
+    assert_eq!(added[0]["message"]["role"], "user");
+    assert_eq!(users[0]["message"]["content"][0]["text"], "improve");
+    assert_eq!(added.last().unwrap()["message"]["role"], "assistant");
+}
