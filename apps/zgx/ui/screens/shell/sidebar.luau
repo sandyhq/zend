@@ -463,6 +463,25 @@ route.narrowed_project(function(): string?
 	return nil
 end)
 
+-- The last segment of a chat's folder, when it isn't its project's own
+-- (a worktree, a subfolder); nil in the project's folder, in no project, or
+-- with no folder known.
+local function folder_of(cwd: string?, path: string?): string?
+	if not cwd or not path then
+		return nil
+	end
+	local function plain(p: string): string
+		local slashed = string.gsub(p, "\\", "/")
+		local q = string.gsub(slashed, "/+$", "")
+		return if q == "" then "/" else q
+	end
+	local a, b = plain(cwd), plain(path)
+	if a == b then
+		return nil
+	end
+	return string.match(a, "([^/]+)$")
+end
+
 local projects = ui.computed(function(): { ds.SidebarProject }
 	local now = sessions.now:get()
 	local asked = asks:get()
@@ -520,6 +539,11 @@ local projects = ui.computed(function(): { ds.SidebarProject }
 	local made: { { group: ds.SidebarProject, device: string?, row: { [string]: any } } } = {}
 	local standing: { [ds.SidebarProject]: { [string]: string? } } = {}
 	local titles: { [string]: string } = {}
+	-- (Each project's own folder, by its id: not its repository group's.)
+	local paths: { [string]: string } = {}
+	for _, p in now.projects do
+		paths[p.id] = p.path
+	end
 	for _, c in now.chats do
 		titles[c.id] = c.title
 	end
@@ -562,6 +586,8 @@ local projects = ui.computed(function(): { ds.SidebarProject }
 			agent = c.agent :: any,
 			device = names[c.device] or locale.s("shell.sidebar.unknown_device"),
 			branch = c.branch,
+			-- (The folder it works in, where that isn't its own project's.)
+			folder = folder_of(c.cwd, if c.project then paths[c.project] else nil),
 			-- (Its side chats working count as its subagents do, as its
 			-- lanes' badge counts them: screens/chat/lanes.)
 			subagents = (c.running_subagents or 0) + (c.working_side_chats or 0),
