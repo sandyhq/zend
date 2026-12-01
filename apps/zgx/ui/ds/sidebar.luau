@@ -809,8 +809,12 @@ local places: State<Places> = props.places or ui.use_state({ pinned = pinned_ids
 		return not flat_only and par.parent == nil
 	end
 	-- A child session not nested: the line naming its parent.
-	local function parent_line(s: Session, flat_only: boolean?): string?
-		if s.parent ~= nil and s.parent_title ~= nil and not nested(s, flat_only) then
+	-- (`emitted`: whether the row stands nested as the list drew it: a child
+	-- whose parent is folded away, or that is a child's child, stands flat
+	-- though `nested` says it belongs under its parent, so it names it.)
+	local function parent_line(s: Session, flat_only: boolean?, emitted: boolean?): string?
+		local under = if emitted ~= nil and not flat_only and not act_now() then emitted else nested(s, flat_only)
+		if s.parent ~= nil and s.parent_title ~= nil and not under then
 			return locale.s("ds.sidebar.child_of", { title = s.parent_title })
 		end
 		return nil
@@ -829,8 +833,8 @@ local places: State<Places> = props.places or ui.use_state({ pinned = pinned_ids
 		end
 		return ix.project_of[s.id] ~= ix.project_of[s.parent :: string], device_key(s) ~= device_key(par)
 	end
-	local function detail(s: Session, by: Organize, flat_only: boolean?): string
-		local named = parent_line(s, flat_only)
+	local function detail(s: Session, by: Organize, flat_only: boolean?, emitted: boolean?): string
+		local named = parent_line(s, flat_only, emitted)
 		-- (Projects, not a rail's flyout: the folder it works in where that
 		-- isn't its project's, and its branch, beside "Child of …".)
 		local folder = if act_now() or flat_only or not details.location:get() then nil else s.folder
@@ -869,9 +873,9 @@ local places: State<Places> = props.places or ui.use_state({ pinned = pinned_ids
 		return SessionRow.detail(named_project, device, s.branch, row_by, details.location:get(), details.branch:get(), folder)
 	end
 	-- A session's height: regular, two lines while it has a second to show.
-	local function session_h(s: Session, by: Organize, flat_only: boolean?): number
+	local function session_h(s: Session, by: Organize, flat_only: boolean?, emitted: boolean?): number
 		-- (A child session's parent line shows in compact too.)
-		if (compact:get() and parent_line(s, flat_only) == nil) or detail(s, by, flat_only) == "" then
+		if (compact:get() and parent_line(s, flat_only, emitted) == nil) or detail(s, by, flat_only, emitted) == "" then
 			return SLOT
 		end
 		return TALL
@@ -1319,7 +1323,7 @@ local places: State<Places> = props.places or ui.use_state({ pinned = pinned_ids
 	-- trunk ending at it.)
 	-- (In the sidebar's list, `list_now` and `tree_of` follow the row as it
 	-- moves between lists, the row staying itself.)
-	type Place = { kids: (() -> number)?, kids_open: (() -> boolean)?, on_kids: (() -> ())?, wide: boolean?, on_pick: (() -> ())?, list: string?, list_now: (() -> string)?, by_now: (() -> Organize)?, at: (() -> number)?, tree: Tree?, tree_of: (() -> Tree?)? }
+	type Place = { kids: (() -> number)?, kids_open: (() -> boolean)?, on_kids: (() -> ())?, wide: boolean?, on_pick: (() -> ())?, list: string?, list_now: (() -> string)?, nested: (() -> boolean?)?, by_now: (() -> Organize)?, at: (() -> number)?, tree: Tree?, tree_of: (() -> Tree?)? }
 	-- A row under its group's header (`tree_of`: its tree as it stands;
 	-- nil, out of any): a branch off the group's trunk (ds/session_row).
 	local function on_tree(body: Node, now_tree: () -> Tree?): Node
@@ -1429,15 +1433,18 @@ local places: State<Places> = props.places or ui.use_state({ pinned = pinned_ids
 		local cur = now_of(s)
 		-- (A flyout lists its group's own sessions: none rerouted there.)
 		local flat_only = in_flyout
+		local function emitted(): boolean?
+			return if place and place.nested then place.nested() else nil
+		end
 		local function second_line(): boolean
-			return (not compact:get() or parent_line(cur(), flat_only) ~= nil) and detail(cur(), by, flat_only) ~= ""
+			return (not compact:get() or parent_line(cur(), flat_only, emitted()) ~= nil) and detail(cur(), by, flat_only, emitted()) ~= ""
 		end
 		-- Regular's second line: where it runs, and on what (its branch's
 		-- glyph leading while the branch shows).
 		local second = SessionRow.second_line(function(): string
-			return detail(cur(), by, flat_only)
+			return detail(cur(), by, flat_only, emitted())
 		end, function(): boolean
-			return details.branch:get() and cur().branch ~= nil and parent_line(cur(), flat_only) == nil
+			return details.branch:get() and cur().branch ~= nil and parent_line(cur(), flat_only, emitted()) == nil
 		end, second_line, fades)
 		local function strong(): boolean
 			return active(s) or selected:get() == s.id or in_split(s.id)
@@ -1564,7 +1571,7 @@ local places: State<Places> = props.places or ui.use_state({ pinned = pinned_ids
 				return cur().title
 			end,
 			h = function(): number
-				return session_h(cur(), by, flat_only)
+				return session_h(cur(), by, flat_only, emitted())
 			end,
 			indent = if place and place.tree_of
 				then function(): number
@@ -1695,7 +1702,7 @@ local places: State<Places> = props.places or ui.use_state({ pinned = pinned_ids
 					return nil
 				end
 				local from = if list_now then list_now() else list :: string
-				start_drag({ id = s.id, list = from, index = if at then at() else 1, h = session_h(cur(), by) + list_gap() })
+				start_drag({ id = s.id, list = from, index = if at then at() else 1, h = session_h(cur(), by, nil, emitted()) + list_gap() })
 				-- (The page's split shows where it can land.)
 				split_dragging:set(true)
 				return { session = s.id }
@@ -1706,7 +1713,7 @@ local places: State<Places> = props.places or ui.use_state({ pinned = pinned_ids
 				local r = row_ref:peek()
 				return ui.row {
 					w = if r and r.width then r.width else room_now() - PAD * 2,
-					h = session_h(cur(), by),
+					h = session_h(cur(), by, nil, emitted()),
 					items = "start",
 					rounded = "$radius.md",
 					bg = "$background",
@@ -3119,7 +3126,7 @@ local places: State<Places> = props.places or ui.use_state({ pinned = pinned_ids
 					kids = if nest then nest.kids[s.id] else nil,
 					trunk = trunk,
 					base = function(): number
-						return session_h(s, row_by) + gap_after
+						return session_h(s, row_by, nil, kid ~= nil) + gap_after
 					end,
 				})
 				local fam = done_after[i]
@@ -4677,6 +4684,11 @@ fn layer(input:LayerInput)->vec4<f32> {
 						return if now and now.by then now.by :: Organize else it.by :: Organize
 					end,
 					at = at,
+					-- Whether the list draws it under its parent now.
+					nested = function(): boolean?
+						local now = item_of(key)
+						return if now then now.nest == true else nil
+					end,
 					-- Its trunk while it sits in a group that draws one.
 					tree_of = tree_at(),
 					-- A parent's child sessions: how many, and their fold.
