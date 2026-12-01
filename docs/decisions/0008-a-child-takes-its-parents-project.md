@@ -9,10 +9,10 @@ An agent delegates by `create_chat` (or `create_chats`): the new chat is its chi
 
 ## Decision
 
-Without `project`, a child takes its parent's project (`crates/mcp/src/tools.rs`, `create_chat`). The parent is the explicit `parent` or the origin chat. Taking the project means:
+One rule picks the project, in this order: an explicit `project`; else, for a child, its parent's project (inheritance comes before the projectless fallback); else none (`device` alone puts a projectless chat on that device, neither argument on the local engine). Without `project`, a child takes its parent's project (`crates/mcp/src/tools.rs`, `create_chat`). The parent is the explicit `parent` or the origin chat. Taking the project means:
 
 - **Device.** The device follows the project: a child of a chat whose project is on another device (a paired server) runs there.
-- **Folder.** Without `cwd`, the child starts in the project's root folder, not a scratch folder. An explicit `cwd` stays the folder (a hand-made worktree, for example).
+- **Folder.** On the local engine, without `cwd` the child starts in the project's root folder, not a scratch folder; an explicit `cwd` stays the folder (a hand-made worktree, for example). Who asks qualifies that, see below.
 - **Result.** `projectInherited` in the result says whether the project was taken.
 
 Carve-outs, where nothing is taken, as before:
@@ -22,7 +22,11 @@ Carve-outs, where nothing is taken, as before:
 - A Cloud chat (`cloud: true`) keeps today's rule: Cloud clones its own repository.
 - A call whose `device` doesn't hold the parent's project takes none: the caller asked for another machine.
 
-The sandbox root rule is unchanged. On a paired server the peer gate (`crates/engine/src/rpc/peer_gate.rs`, `createChat`) already decides the folder from the project, never from the request: a child of a sandboxed chat stays confined to its parent's folder, in its parent's project only; any other chat without an unconfined grant gets a working copy of the project in Zend's data, not the owner's folder (read from the code, not run against a live peer).
+The sandbox root rule is unchanged, and `cwd` depends on who asks (`crates/engine/src/rpc/peer_gate.rs`, `createChat`; read from the code, not run against a live peer):
+
+- Local engine: the root folder, or the `cwd` given.
+- A server's chat (restricted peer): no `cwd` is accepted (the gate refuses it) and the folder comes from the project, never the request. A child of a sandboxed chat stays confined to its parent's folder, in its parent's project only; any other chat without an unconfined grant gets a working copy of the project in Zend's data, not the owner's folder.
+- A full-grant peer that is not an agent in a server's chat (the window on another device): it may send a `cwd`, refused only inside Zend's own data folders, with no separate unconfined grant.
 
 Rejected (the lead's reasons at the ADR; the plan names only the rule):
 
