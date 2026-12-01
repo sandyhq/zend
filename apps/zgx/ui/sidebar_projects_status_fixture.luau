@@ -114,4 +114,23 @@ command("docs_asleep", function(now: any)
 	end
 end)
 
+-- Tidy the tests (the oldest of Atlas, last moved two hours ago) asleep,
+-- waking in two minutes.
+command("tidy_asleep_soon", function(now: any)
+	for _, c in now.chats do
+		if c.id == "a3" then
+			c.sleep_until = NOW + 120
+		end
+	end
+end)
+-- Write the docs asleep, waking in 45 minutes, and finished unseen.
+command("docs_asleep_done", function(now: any)
+	for _, c in now.chats do
+		if c.id == "a2" then
+			c.sleep_until = NOW + 45 * 60
+			c.status = "done"
+		end
+	end
+end)
+
 return node

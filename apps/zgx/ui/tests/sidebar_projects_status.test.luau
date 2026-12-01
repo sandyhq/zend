@@ -262,6 +262,28 @@ test("Projects view P5: an asleep row counts down to its wake, and the count adv
 	expect(app:error()).to_be_nil()
 end)
 
+test("Projects view P5: a sleeping chat stays where it last moved, the wake is for show", function()
+	local app = open()
+	local labels = { "Atlas", "Fix the build", "Write the docs", "Tidy the tests" }
+	expect(names(seq(app, labels))).to_be("Atlas,Fix the build,Write the docs,Tidy the tests")
+	-- Tidy the tests last moved two hours ago, and wakes in two minutes: it
+	-- shows the countdown, and stays last (by when it moved).
+	app:command("tidy_asleep_soon")
+	app:frames(40)
+	expect(corner(app, "Tidy the tests")).to_be("2m")
+	expect(names(seq(app, labels))).to_be("Atlas,Fix the build,Write the docs,Tidy the tests")
+	expect(app:error()).to_be_nil()
+end)
+
+test("Projects view P5: an asleep row with a state counts down beside the state", function()
+	local app = open("docs_asleep_done")
+	-- Write the docs finished unseen and wakes in 45 minutes: both show.
+	local says_now = corner(app, "Write the docs")
+	expect(`{says_now}: {says_now:find("45m", 1, true) ~= nil}`).to_be(`{says_now}: true`)
+	expect(`{says_now}: {says_now:find("Completed", 1, true) ~= nil}`).to_be(`{says_now}: true`)
+	expect(app:error()).to_be_nil()
+end)
+
 test("Projects view P5: a woken chat wears the alarm in place of the countdown", function()
 	local app = open("docs_asleep")
 	expect(corner(app, "Write the docs")).to_be("45m")
