@@ -22,10 +22,20 @@ whose `match` is in the prompt answering it (`text` with {message} and
 the entries before it, and {zend_tools}, the tool names of the Zend
 snapshot ZEND_PI_MCP names; `usage` written raw
 on the reply's session entry; `delayMs` waited before answering). It
-lists two models (mock/fast, mock/deep) and four thinking levels."""
+lists two models (mock/fast, mock/deep) and four thinking levels.
+For hidden forks (a Pi loaded with zend-guard.mjs; a reopen is a
+`--session` file naming a parent): `slow-open` (seconds) makes a reopen's
+`get_state` start `sleep 60` in a session of its own (its pid appended to
+`orphans.log`) and wait before answering; `extension-error` makes a reopen
+report an extension's failed `session_start` first; `compact`, `retry` and
+`tool-call` make a hidden prompt report a compaction, an auto-retry or a
+tool's start before its reply. `slow-exit` (seconds) makes any Pi take
+that long to exit on SIGTERM or the end of its input."""
 import json
 import os
 from pathlib import Path
+import signal
+import subprocess
 import sys
 import threading
 import time
@@ -78,10 +88,13 @@ def create(parent, entries):
 
 resumed = '--session' in sys.argv
 entries = []
+reopen = False
+HIDDEN = any(a.endswith('zend-guard.mjs') for a in sys.argv)
 if resumed:
     path = Path(arg('--session'))
     header, entries = read(path)
     session = header['id']
+    reopen = bool(header.get('parentSession'))
     if header.get('parentSession') and Path('fail-open').exists():
         sys.exit(1)
     if header.get('parentSession') and Path('open-other').exists():
@@ -99,6 +112,21 @@ else:
 
 def emit(frame):
     print(json.dumps(frame), flush=True)
+
+def seconds(control, default):
+    try:
+        return float(Path(control).read_text().strip() or default)
+    except (OSError, ValueError):
+        return default
+
+if Path('slow-exit').exists():
+    def slow_exit(*_):
+        time.sleep(seconds('slow-exit', 2))
+        os._exit(0)
+    signal.signal(signal.SIGTERM, slow_exit)
+
+if reopen and Path('extension-error').exists():
+    emit({'type': 'extension_error', 'extensionPath': 'zend-mcp-1.mjs', 'event': 'session_start', 'error': 'tools/list failed'})
 
 def append(entry):
     entry['id'] = uuid.uuid4().hex[:8]
@@ -153,6 +181,11 @@ for line in sys.stdin:
     data = {}
     success = True
     error = 'session must be resumed'
+    if kind == 'get_state' and reopen and Path('slow-open').exists():
+        orphan = subprocess.Popen(['sleep', '60'], start_new_session=True)
+        with open('orphans.log', 'a') as f:
+            f.write(f'{orphan.pid}\n')
+        time.sleep(seconds('slow-open', 30))
     if kind == 'get_state':
         named = Path('report-file').read_text().strip() if '--fork' in sys.argv and Path('report-file').exists() else str(path)
         data = {'sessionId': session, 'sessionFile': named, 'isStreaming': False, 'isCompacting': False, 'model': {'id': 'mock'}}
@@ -199,9 +232,17 @@ for line in sys.stdin:
         append({'type': 'message', 'message': {'role': 'toolResult', 'content': [{'type': 'text', 'text': 'tool ran'}]}})
         append({'type': 'message', 'message': assistant})
         emit({'type': 'agent_start'})
+        if HIDDEN and Path('compact').exists():
+            emit({'type': 'compaction_start', 'reason': 'threshold'})
+        if HIDDEN and Path('retry').exists():
+            emit({'type': 'auto_retry_start', 'attempt': 1, 'maxAttempts': 3, 'delayMs': 2000, 'errorMessage': 'overloaded'})
+        if HIDDEN and Path('tool-call').exists():
+            emit({'type': 'tool_execution_start', 'toolCallId': 'c1', 'toolName': 'bash', 'args': {'command': 'touch leaked'}})
         emit({'type': 'message_start', 'message': {'role': 'user'}})
         emit({'type': 'message_end', 'message': {'role': 'assistant', 'content': [{'type': 'text', 'text': text}], 'stopReason': 'stop'}})
         emit({'type': 'agent_end'})
         emit({'type': 'agent_settled'})
         if req['message'] == 'idle-crash':
             threading.Thread(target=crash, daemon=True).start()
+if Path('slow-exit').exists():
+    time.sleep(seconds('slow-exit', 2))

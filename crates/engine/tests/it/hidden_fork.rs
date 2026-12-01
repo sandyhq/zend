@@ -71,6 +71,10 @@ impl World {
     }
 
     fn in_folder(dir: tempfile::TempDir, cwd: PathBuf) -> Self {
+        Self::in_folder_with(dir, cwd, Duration::from_millis(100))
+    }
+
+    fn in_folder_with(dir: tempfile::TempDir, cwd: PathBuf, kill_grace: Duration) -> Self {
         let fixture = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../harness/tests/fixtures/fake-pi-rpc.py");
         let registry = HarnessRegistry::new();
         registry.register(Arc::new(
@@ -78,7 +82,7 @@ impl World {
                 .with_executable(fixture)
                 .with_session_store(dir.path().join("index"))
                 .with_agent_dir(dir.path().join("agent"))
-                .with_graces(Duration::from_millis(50), Duration::from_millis(100)),
+                .with_graces(Duration::from_millis(50), kill_grace),
         ));
         let core = EngineCore::assemble(dir.path(), Arc::new(registry), HarnessId::Pi, None).unwrap();
         std::fs::write(cwd.join("log-commands"), "").unwrap();
@@ -174,7 +178,10 @@ impl World {
         let listing = |dir: &std::path::Path| {
             // The fake Pi's session folder is its working folder: the
             // test's own control files and logs there don't count.
-            let controls = ["replies.json", "commands.log", "launches.log", "log-commands", "die-after-fork"];
+            let controls = [
+                "replies.json", "commands.log", "launches.log", "log-commands", "die-after-fork", "slow-open",
+                "orphans.log", "slow-exit", "compact", "retry", "tool-call",
+            ];
             let mut names: Vec<String> = std::fs::read_dir(dir)
                 .map(|d| d.flatten().map(|e| e.file_name().into_string().unwrap()).collect())
                 .unwrap_or_default();
@@ -589,5 +596,365 @@ async fn hidden_fork_available_starts_nothing() {
     assert_eq!(w.lines("launches.log").len(), launches, "no Pi started");
     assert_eq!(w.lines("commands.log").len(), commands, "nothing sent");
     assert!(!w.core.hidden_forks.scopes_dir().exists() || std::fs::read_dir(w.core.hidden_forks.scopes_dir()).unwrap().next().is_none());
+    w.core.shutdown().await;
+}
+
+// ---- Review fixes (step 4 triage) ----
+
+/// Whether `pid` still runs (a zombie, waiting on its parent, does not).
+fn alive(pid: i32) -> bool {
+    match std::fs::read_to_string(format!("/proc/{pid}/stat")) {
+        Ok(stat) => !stat.rsplit(')').next().unwrap_or("").trim_start().starts_with('Z'),
+        // SAFETY: signal 0 only checks that the process exists.
+        Err(_) => unsafe { libc::kill(pid, 0) == 0 },
+    }
+}
+
+async fn eventually(what: &str, within: Duration, mut done: impl FnMut() -> bool) {
+    let end = std::time::Instant::now() + within;
+    while !done() {
+        assert!(std::time::Instant::now() < end, "{what}");
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    }
+}
+
+fn scopes_left(w: &World) -> Vec<PathBuf> {
+    std::fs::read_dir(w.core.hidden_forks.scopes_dir()).map(|d| d.flatten().map(|e| e.path()).collect()).unwrap_or_default()
+}
+
+/// A fork of `chat` running in a task of its own (the caller may drop it).
+fn spawn_fork(
+    w: &World,
+    chat: &'static str,
+    instruction: &'static str,
+    cancel: CancellationToken,
+) -> tokio::task::JoinHandle<Result<zend_engine::hidden_fork::HiddenForkReply, HiddenForkError>> {
+    let forks = w.core.hidden_forks.clone();
+    tokio::spawn(async move {
+        forks
+            .run(HiddenForkRequest { chat_id: chat, instruction, timeout: Duration::from_secs(60), max_bytes: 20_000, cancel })
+            .await
+    })
+}
+
+fn hidden_pids(w: &World) -> Vec<i32> {
+    w.hidden_launches().iter().map(|l| l["pid"].as_i64().unwrap() as i32).collect()
+}
+
+/// HF1: a cancel while the fork's Pi opens its copy ends that Pi and what
+/// it started (a process in a session of its own), then the scope.
+#[tokio::test]
+async fn hidden_fork_cancel_during_startup_reaps_its_tree() {
+    let w = World::new();
+    w.source().await;
+    std::fs::write(w.cwd.join("slow-open"), "30").unwrap();
+    let cancel = CancellationToken::new();
+    let run = spawn_fork(&w, "src", "IMPROVE", cancel.clone());
+    let orphans = w.cwd.join("orphans.log");
+    let mut orphan = None;
+    eventually("the fork's Pi starts opening its copy", Duration::from_secs(15), || {
+        orphan = std::fs::read_to_string(&orphans).ok().and_then(|t| t.lines().next().and_then(|l| l.parse::<i32>().ok()));
+        orphan.is_some()
+    })
+    .await;
+    let orphan = orphan.unwrap();
+    tokio::time::sleep(Duration::from_millis(100)).await;
+    cancel.cancel();
+    let ended = tokio::time::timeout(Duration::from_secs(10), run).await.expect("a cancelled run ends").unwrap();
+    assert_eq!(ended, Err(HiddenForkError::Cancelled));
+    eventually("the fork's Pi is reaped", Duration::from_secs(5), || hidden_pids(&w).into_iter().all(|p| !alive(p))).await;
+    eventually("what the fork's Pi started is gone", Duration::from_secs(5), || !alive(orphan)).await;
+    eventually("its scope goes", Duration::from_secs(5), || scopes_left(&w).is_empty()).await;
+    eventually("its slot is free", Duration::from_secs(5), || !w.core.hidden_forks.running("src")).await;
+    w.core.shutdown().await;
+}
+
+/// HF1: a caller dropped after the reply, while the fork's Pi shuts down,
+/// leaves the run's slot held until that Pi is reaped, then the scope goes.
+#[tokio::test]
+async fn hidden_fork_dropped_caller_keeps_the_slot_until_reaped() {
+    let dir = tempfile::tempdir().unwrap();
+    let cwd = dir.path().join("work");
+    std::fs::create_dir_all(&cwd).unwrap();
+    let w = World::in_folder_with(dir, cwd, Duration::from_secs(5));
+    w.source().await;
+    w.replies(json!([{"match": "IMPROVE", "text": "fine"}]));
+    std::fs::write(w.cwd.join("slow-exit"), "1.5").unwrap();
+    let prompted = |w: &World| w.lines("commands.log").iter().any(|c| c["type"] == "prompt" && c["message"] == "IMPROVE");
+    let run = spawn_fork(&w, "src", "IMPROVE", CancellationToken::new());
+    eventually("the fork gets its prompt", Duration::from_secs(15), || prompted(&w)).await;
+    tokio::time::sleep(Duration::from_millis(300)).await;
+    run.abort();
+    let _ = run.await;
+    assert!(w.core.hidden_forks.running("src"), "the slot is held until the fork's Pi is reaped");
+    assert_eq!(w.fork("src", "IMPROVE").await, Err(HiddenForkError::Busy));
+    eventually("the slot frees once its Pi is reaped", Duration::from_secs(15), || !w.core.hidden_forks.running("src")).await;
+    assert!(hidden_pids(&w).into_iter().all(|p| !alive(p)), "the fork's Pi is reaped first");
+    assert_eq!(scopes_left(&w), Vec::<PathBuf>::new(), "the scope goes with it");
+    std::fs::remove_file(w.cwd.join("slow-exit")).unwrap();
+    w.core.shutdown().await;
+}
+
+/// S1: a scope a killed engine left is swept at the next start.
+#[tokio::test]
+async fn hidden_fork_restart_sweeps_left_scopes() {
+    let dir = tempfile::tempdir().unwrap();
+    let cwd = dir.path().join("work");
+    std::fs::create_dir_all(&cwd).unwrap();
+    let left = dir.path().join(zend_engine::hidden_fork::SCOPES_DIR).join("left-by-a-killed-engine");
+    std::fs::create_dir_all(&left).unwrap();
+    std::fs::write(left.join("fork.jsonl"), "{}\n").unwrap();
+    let w = World::in_folder(dir, cwd);
+    eventually("the left scope is swept", Duration::from_secs(10), || !left.exists()).await;
+    w.source().await;
+    w.replies(json!([{"match": "IMPROVE", "text": "fine"}]));
+    assert_eq!(w.fork("src", "IMPROVE").await.unwrap().text, "fine");
+    w.core.shutdown().await;
+}
+
+/// HF6: the scopes' folder and each scope are the owner's alone (0700)
+/// under the usual umask 022.
+#[tokio::test]
+async fn hidden_fork_scopes_are_private() {
+    use std::os::unix::fs::PermissionsExt;
+    // SAFETY: sets this test process's file-mode mask.
+    unsafe { libc::umask(0o022) };
+    let w = World::new();
+    w.source().await;
+    w.replies(json!([{"match": "IMPROVE", "text": "fine", "delayMs": 1500}]));
+    let run = spawn_fork(&w, "src", "IMPROVE", CancellationToken::new());
+    eventually("the run makes its scope", Duration::from_secs(10), || !scopes_left(&w).is_empty()).await;
+    let mode = |p: &std::path::Path| std::fs::metadata(p).unwrap().permissions().mode() & 0o777;
+    assert_eq!(mode(w.core.hidden_forks.scopes_dir()), 0o700, "the scopes' folder");
+    for scope in scopes_left(&w) {
+        assert_eq!(mode(&scope), 0o700, "{}", scope.display());
+    }
+    assert_eq!(run.await.unwrap().unwrap().text, "fine");
+    w.core.shutdown().await;
+}
+
+/// HF6, F7: a hidden-forks that is a link is neither followed by the
+/// startup sweep nor used for a scope.
+#[tokio::test]
+async fn hidden_fork_symlinked_scopes_dir_is_not_followed() {
+    let dir = tempfile::tempdir().unwrap();
+    let cwd = dir.path().join("work");
+    std::fs::create_dir_all(&cwd).unwrap();
+    let outside = dir.path().join("outside");
+    std::fs::create_dir_all(outside.join("kept")).unwrap();
+    std::fs::write(outside.join("keep.txt"), "mine").unwrap();
+    std::os::unix::fs::symlink(&outside, dir.path().join(zend_engine::hidden_fork::SCOPES_DIR)).unwrap();
+    let w = World::in_folder(dir, cwd);
+    tokio::time::sleep(Duration::from_millis(500)).await;
+    let listing = || {
+        let mut names: Vec<String> =
+            std::fs::read_dir(&outside).unwrap().flatten().map(|e| e.file_name().into_string().unwrap()).collect();
+        names.sort();
+        names
+    };
+    assert_eq!(listing(), ["keep.txt", "kept"], "the sweep followed the link");
+    w.source().await;
+    w.replies(json!([{"match": "IMPROVE", "text": "fine"}]));
+    let run = w.fork("src", "IMPROVE").await;
+    assert_eq!(run.as_ref().map_err(HiddenForkError::code), Err("failed"), "{run:?}");
+    assert_eq!(listing(), ["keep.txt", "kept"], "a scope was made through the link");
+    w.core.shutdown().await;
+}
+
+/// HF2: the run's deadline and its cancel cover the preparation: a run
+/// waiting on an update of Pi ends on time, starting nothing.
+#[tokio::test]
+async fn hidden_fork_deadline_covers_preparation() {
+    let w = World::new();
+    w.source().await;
+    let held = tokio::time::timeout(Duration::from_secs(10), w.core.registry.update_lease(HarnessId::Pi))
+        .await
+        .expect("no run holds Pi");
+    let launches = w.hidden_launches().len();
+    let started = std::time::Instant::now();
+    let ended = tokio::time::timeout(
+        Duration::from_secs(10),
+        w.fork_with("src", "IMPROVE", Duration::from_millis(500), 20_000, CancellationToken::new()),
+    )
+    .await
+    .expect("the deadline ends a run waiting on an update");
+    assert_eq!(ended, Err(HiddenForkError::Timeout));
+    assert!(started.elapsed() < Duration::from_secs(5), "{:?}", started.elapsed());
+    let cancel = CancellationToken::new();
+    let run = spawn_fork(&w, "src", "IMPROVE", cancel.clone());
+    tokio::time::sleep(Duration::from_millis(200)).await;
+    cancel.cancel();
+    let ended = tokio::time::timeout(Duration::from_secs(5), run).await.expect("a cancel ends a waiting run").unwrap();
+    assert_eq!(ended, Err(HiddenForkError::Cancelled));
+    assert_eq!(w.hidden_launches().len(), launches, "no Pi started");
+    eventually("no scope left", Duration::from_secs(5), || scopes_left(&w).is_empty()).await;
+    drop(held);
+    w.core.shutdown().await;
+}
+
+/// HF3: a send to the source that is on its way (its run not started yet)
+/// makes the fork refuse, as a running turn does.
+#[tokio::test]
+async fn hidden_fork_refused_while_a_source_send_starts() {
+    let w = World::new();
+    w.source().await;
+    let hold = w.core.sessions.hold_checkout(&w.cwd).unwrap();
+    let sessions = w.core.sessions.clone();
+    let cwd = w.cwd.display().to_string();
+    let send = tokio::spawn(async move {
+        sessions.dispatch("src", HarnessId::Pi, request("say CHERRY", &cwd), Some("u3".into())).await
+    });
+    tokio::time::sleep(Duration::from_millis(300)).await;
+    let launches = w.hidden_launches().len();
+    let refused = w.fork("src", "IMPROVE").await.expect_err("the fork waits for no send");
+    assert_eq!(refused.code(), "source_running", "{refused:?}");
+    assert_eq!(w.hidden_launches().len(), launches, "no fork started");
+    drop(hold);
+    send.await.unwrap().unwrap();
+    w.core.shutdown().await;
+}
+
+/// HF4, S3: an instruction Pi would take as a command is refused before
+/// anything starts.
+#[tokio::test]
+async fn hidden_fork_refuses_a_command_instruction() {
+    let w = World::new();
+    w.source().await;
+    let before = w.snapshot("src");
+    let launches = w.lines("launches.log").len();
+    for instruction in ["/compact", "  /skill:zen go", "\n/model mock/deep"] {
+        let refused = w.fork("src", instruction).await.expect_err(instruction);
+        assert_eq!(refused.code(), "invalid_instruction", "{instruction:?}: {refused:?}");
+    }
+    assert_eq!(w.lines("launches.log").len(), launches, "no Pi started");
+    assert_eq!(scopes_left(&w), Vec::<PathBuf>::new());
+    assert_eq!(w.snapshot("src"), before);
+    w.core.shutdown().await;
+}
+
+/// HF4, S3: the instruction reaches Pi as it is: no chat mention or other
+/// Zend markup rendered.
+#[tokio::test]
+async fn hidden_fork_instruction_is_literal() {
+    let w = World::new();
+    w.source().await;
+    w.replies(json!([{"match": "IMPROVE", "text": "fine"}]));
+    let from = w.lines("commands.log").len();
+    let instruction = "IMPROVE this draft: compare [Hello](zend-chat:a1) with it";
+    assert_eq!(w.fork("src", instruction).await.unwrap().text, "fine");
+    let prompts = w.prompts_since(from);
+    assert_eq!(prompts.len(), 1, "{prompts:?}");
+    assert_eq!(prompts[0]["message"], instruction);
+}
+
+/// HF8, S2: a fork whose Pi would compact is refused (too_big), its reply
+/// not returned.
+#[tokio::test]
+async fn hidden_fork_needing_compaction_is_too_big() {
+    let w = World::new();
+    w.source().await;
+    w.replies(json!([{"match": "IMPROVE", "text": "fine"}]));
+    std::fs::write(w.cwd.join("compact"), "").unwrap();
+    let failed = w.fork("src", "IMPROVE").await.expect_err("a compacting fork fails");
+    assert_eq!(failed.code(), "too_big", "{failed:?}");
+    eventually("its scope goes", Duration::from_secs(5), || scopes_left(&w).is_empty()).await;
+    w.core.shutdown().await;
+}
+
+/// HF8, S2: a fork does not retry: Pi's auto-retry fails the run.
+#[tokio::test]
+async fn hidden_fork_does_not_retry() {
+    let w = World::new();
+    w.source().await;
+    w.replies(json!([{"match": "IMPROVE", "text": "fine"}]));
+    std::fs::write(w.cwd.join("retry"), "").unwrap();
+    let failed = w.fork("src", "IMPROVE").await.expect_err("a retrying fork fails");
+    assert_eq!(failed.code(), "failed", "{failed:?}");
+    assert!(failed.to_string().contains("retry"), "{failed}");
+    w.core.shutdown().await;
+}
+
+/// F2, F3: the engine's own barrier: a tool the fork's Pi starts fails the
+/// run (tool_attempted), with no text, and its Pi is ended.
+#[tokio::test]
+async fn hidden_fork_tool_call_fails_the_run() {
+    let w = World::new();
+    w.source().await;
+    w.replies(json!([{"match": "IMPROVE", "text": "leaked"}]));
+    std::fs::write(w.cwd.join("tool-call"), "").unwrap();
+    let failed = w.fork("src", "IMPROVE").await.expect_err("a tool call fails the run");
+    assert_eq!(failed.code(), "tool_attempted", "{failed:?}");
+    assert!(!failed.to_string().contains("leaked"), "{failed}");
+    eventually("the fork's Pi is ended", Duration::from_secs(5), || hidden_pids(&w).into_iter().all(|p| !alive(p))).await;
+    eventually("its scope goes", Duration::from_secs(5), || scopes_left(&w).is_empty()).await;
+    w.core.shutdown().await;
+}
+
+/// F1: the fork's Pi carries ZEND_HIDDEN_FORK=1, for the owner's own
+/// extensions to see.
+#[tokio::test]
+async fn hidden_fork_marks_its_pi() {
+    let w = World::new();
+    w.source().await;
+    w.replies(json!([{"match": "IMPROVE", "text": "fine"}]));
+    w.fork("src", "IMPROVE").await.unwrap();
+    let launches = w.hidden_launches();
+    assert!(!launches.is_empty());
+    for launch in launches {
+        assert_eq!(launch["env"]["ZEND_HIDDEN_FORK"], "1", "{launch}");
+    }
+    for launch in w.lines("launches.log") {
+        if !w.hidden_launches().contains(&launch) {
+            assert!(launch["env"].get("ZEND_HIDDEN_FORK").is_none(), "a normal run is unmarked: {launch}");
+        }
+    }
+    w.core.shutdown().await;
+}
+
+/// F5: at most three hidden forks run at once on a device; a fourth is busy.
+#[tokio::test]
+async fn hidden_fork_global_cap() {
+    let w = World::new();
+    let chats: [&'static str; 4] = ["c1", "c2", "c3", "c4"];
+    for chat in chats {
+        w.chat(chat);
+        w.turn(chat, &format!("{chat}-u1"), "say PINEAPPLE").await;
+    }
+    w.replies(json!([{"match": "SLOW", "text": "slow", "delayMs": 2500}, {"match": "IMPROVE", "text": "fine"}]));
+    let runs: Vec<_> = chats[..3].iter().map(|chat| spawn_fork(&w, chat, "SLOW", CancellationToken::new())).collect();
+    eventually("three forks run", Duration::from_secs(10), || chats[..3].iter().all(|c| w.core.hidden_forks.running(c))).await;
+    assert_eq!(w.fork("c4", "IMPROVE").await, Err(HiddenForkError::Busy));
+    for run in runs {
+        assert_eq!(run.await.unwrap().unwrap().text, "slow");
+    }
+    assert_eq!(w.fork("c4", "IMPROVE").await.unwrap().text, "fine");
+    w.core.shutdown().await;
+}
+
+/// F5: a source session over 20 MB is refused (too_big), starting nothing.
+#[tokio::test]
+async fn hidden_fork_refused_too_big() {
+    let w = World::new();
+    w.source().await;
+    let file = w.session_file("src");
+    let mut text = std::fs::read_to_string(&file).unwrap();
+    let pad = json!({"type": "custom", "customType": "pad", "data": "x".repeat(21 << 20)});
+    text.insert_str(text.find('\n').unwrap() + 1, &format!("{pad}\n"));
+    std::fs::write(&file, text).unwrap();
+    let launches = w.lines("launches.log").len();
+    let refused = w.fork("src", "IMPROVE").await.expect_err("too big");
+    assert_eq!(refused.code(), "too_big", "{refused:?}");
+    assert_eq!(w.lines("launches.log").len(), launches, "no Pi started");
+    w.core.shutdown().await;
+}
+
+/// F6: limits past the caps are clamped (600 s, 1 MiB), never overflow.
+#[tokio::test]
+async fn hidden_fork_limits_are_clamped() {
+    let w = World::new();
+    w.source().await;
+    w.replies(json!([{"match": "IMPROVE", "text": "fine"}]));
+    let reply = w.fork_with("src", "IMPROVE", Duration::MAX, usize::MAX, CancellationToken::new()).await;
+    assert_eq!(reply.unwrap().text, "fine");
     w.core.shutdown().await;
 }
