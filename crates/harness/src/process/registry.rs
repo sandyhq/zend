@@ -413,6 +413,12 @@ const LOGIN_WAIT: Duration = Duration::from_secs(300);
 /// [`sweep`] on a thread of its own: the engine starts without waiting
 /// for it.
 pub fn sweep_in_background(data_dir: &Path) {
+    sweep_in_background_then(data_dir, || {});
+}
+
+/// [`sweep_in_background`], then `after` on the same thread, once every
+/// agent a dead engine left is ended (what they wrote may go then).
+pub fn sweep_in_background_then(data_dir: &Path, after: impl FnOnce() + Send + 'static) {
     #[cfg(unix)]
     {
         let dir = data_dir.to_path_buf();
@@ -430,13 +436,17 @@ pub fn sweep_in_background(data_dir: &Path) {
                     }
                 };
                 runtime.block_on(sweep(&dir));
+                after();
             });
         if let Err(error) = started {
             tracing::warn!(%error, "could not start the leftover-agent sweep");
         }
     }
     #[cfg(not(unix))]
-    let _ = data_dir;
+    {
+        let _ = data_dir;
+        after();
+    }
 }
 
 /// End the agents a dead engine left running on `data_dir` (see the

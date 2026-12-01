@@ -356,7 +356,12 @@ impl EngineCore {
         // SIGKILL, a crash) are ended; ours are recorded for the next one
         // to do the same. Only with the data dir's lock held.
         let agent_ledger = zend_harness::process::registry::attach(data_dir);
-        zend_harness::process::registry::sweep_in_background(data_dir);
+        // A killed engine's hidden-fork scopes, listed before any fork of
+        // this one runs, go once the agents it left (a fork's Pi) are ended.
+        let left_scopes = hidden_fork::leftover_scopes(data_dir);
+        zend_harness::process::registry::sweep_in_background_then(data_dir, move || {
+            hidden_fork::remove_scopes(left_scopes)
+        });
         let legacy_uploads_root = profile.claim_legacy_uploads_root()?;
         let device_id = load_or_create_device_id(data_dir)?;
         // This device's harness enablement (Settings → Providers) rides the

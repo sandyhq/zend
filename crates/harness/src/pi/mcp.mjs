@@ -3,7 +3,11 @@
 // {name, instructions, tools} read instead of starting a server (no process,
 // no token); `hidden` starts the server, lists its tools and stops it before
 // the first prompt. Either way the tools are registered as they are, so the
-// prompt's prefix stays the source's, and none of them runs.
+// prompt's prefix stays the source's, and none of them runs. In hidden mode
+// session_start returns only once the server has exited (killed after a
+// grace, and reaped); a failed discovery throws there, which Pi reports as an
+// extension_error before it reads any command, and the run then fails
+// before its prompt.
 import { spawn } from "node:child_process";
 import { readFileSync } from "node:fs";
 import { createInterface } from "node:readline";
@@ -28,6 +32,17 @@ export default function (pi) {
     lines?.close();
     child?.kill();
     child = undefined;
+  }
+  // close(), then wait for the server to be gone: SIGKILL after a grace.
+  async function stop() {
+    const owned = child;
+    close();
+    if (!owned || owned.exitCode !== null || owned.signalCode !== null) return;
+    await new Promise(resolve => {
+      const kill = setTimeout(() => owned.kill("SIGKILL"), 2_000);
+      const give = setTimeout(resolve, 5_000);
+      owned.once("exit", () => { clearTimeout(kill); clearTimeout(give); resolve(); });
+    });
   }
   function rpc(method, params, signal) {
     if (!child?.stdin.writable) return Promise.reject(new Error("Zend MCP is not connected"));
@@ -108,9 +123,10 @@ export default function (pi) {
       const {tools} = await rpc("tools/list", {});
       register(tools);
       // Hidden: the list is all it needed; the server is gone before any prompt.
-      if (hidden) close();
+      if (hidden) await stop();
     } catch (error) {
-      close();
+      if (hidden) await stop();
+      else close();
       throw error;
     }
   });
