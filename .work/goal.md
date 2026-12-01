@@ -80,7 +80,7 @@ How the checks run: on the build server through `infra/dev/on-server.sh` (commit
 - [ ] 8. All promise checks at the lead's HEAD with `CHECKOUT=zend-projects-view` (`zen.sh check`), suites included — doer: child
 - [ ] 9. Review round by GPT-6.2 Sol (the code is Claude's), into `.work/reports/review.md` — doer: child
 - [ ] 10. Stage on the server host (`infra/dev/on-server.sh --host infra/dev/stage.sh`, in the background, polled), bring `zend-next` over, check `BUILT_FROM` names HEAD, smoke it as an offscreen stand-in (docs/reference/test-instance.md: engine starts, `zend status` answers, window loads with `ZGX_OFFSCREEN=1`); the owner installs — doer: child
-- At close: `.work/baseline/` goes with `goal.md` in the close commit.
+- [ ] 11. At close: remove `.work/baseline/` in the close commit, with `goal.md` — doer: self
 
 ## Lessons
 
