@@ -3,7 +3,7 @@
 # path and a real Pi, offline and free. For each Pi version given (default
 # 1.7.0 0.85.1; installed with pnpm into target/pi-check/<version>, as
 # pi-tool-block.sh does):
-#   - builds the engine, the CLI and examples/rpc_call in the build container
+#   - builds the engine (its `mcp` command is the MCP server) and examples/rpc_call in the build container
 #     (infra/dev/run.sh, stable, debug), once;
 #   - starts a throwaway engine (data folder, home and Pi agent folder in a
 #     temp folder, never ~/.pi; ZEND_HIDDEN_FORK_PROBE=1) and a fake provider
@@ -35,17 +35,17 @@ command -v corepack >/dev/null || { echo "setup: no corepack" >&2; exit 2; }
 echo "node $(node --version)"
 
 if [ "${HF_PREFIX_SKIP_BUILD:-0}" != 1 ] || [ ! -x "$bin/zend-engine" ]; then
-  echo "== building the engine, the CLI and rpc_call"
+  echo "== building the engine and rpc_call"
   rm -rf "$bin"; mkdir -p "$bin"
   NIGHTLY=0 KACHE_PRESERVE_INCREMENTAL=0 "$root/infra/dev/run.sh" bash -c '
     set -e
     export CARGO_TERM_COLOR=never NO_COLOR=1 LUAU_CXXFLAGS=-DNDEBUG
-    cargo build --locked -p zend --bin zend --bin zend-engine --target-dir /opt/target/hfp
+    cargo build --locked -p zend --bin zend-engine --target-dir /opt/target/hfp
     cargo build --locked -p zend-engine --example rpc_call --target-dir /opt/target/hfp
-    cp /opt/target/hfp/debug/zend /opt/target/hfp/debug/zend-engine /opt/target/hfp/debug/examples/rpc_call /src/target/hf-prefix/
+    cp /opt/target/hfp/debug/zend-engine /opt/target/hfp/debug/examples/rpc_call /src/target/hf-prefix/
   ' >&2 || { echo "setup: the build failed" >&2; exit 2; }
 fi
-for b in zend zend-engine rpc_call; do [ -x "$bin/$b" ] || { echo "setup: no $bin/$b" >&2; exit 2; }; done
+for b in zend-engine rpc_call; do [ -x "$bin/$b" ] || { echo "setup: no $bin/$b" >&2; exit 2; }; done
 echo "built from $(git -C "$root" rev-parse --short HEAD)"
 
 install() {
@@ -97,13 +97,13 @@ for v in "${versions[@]}"; do
   pids+=($!)
   ok=0
   for _ in $(seq 200); do
-    if env -i PATH="$PATH" HOME="$t/home" ZEND_DATA_DIR="$t/data" ZEND_IPC_PORT="$port" "$bin/zend" status >"$t/status.out" 2>&1; then ok=1; break; fi
+    if grep -q 'IPC server listening' "$t/engine.log" 2>/dev/null; then ok=1; break; fi
     sleep 0.3
   done
   [ "$ok" = 1 ] || { echo "setup: the engine did not come up"; tail -20 "$t/engine.log"; exit 2; }
 
   set +e
-  ZEND_BIN="$bin/zend" RPC_BIN="$bin/rpc_call" PORT="$port" DATA="$t/data" HOME_DIR="$t/home" AGENT_DIR="$t/agent" \
+  ZEND_BIN="$bin/zend-engine" RPC_BIN="$bin/rpc_call" PORT="$port" DATA="$t/data" HOME_DIR="$t/home" AGENT_DIR="$t/agent" \
     PROVIDER_LOG="$t/provider.log" MARKER="$t/tool-ran.marker" PATH="$pibin:$PATH" node "$here/drive.mjs"
   code=$?
   set -e

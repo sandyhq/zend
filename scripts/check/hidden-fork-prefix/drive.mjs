@@ -5,7 +5,7 @@
 // compares what the provider received. Prints the sizes and PASS or FAIL;
 // exit 0 pass, 1 fail, 2 setup.
 //
-// env: ZEND_BIN (the CLI: \`zend mcp\`), RPC_BIN (examples/rpc_call), PORT, DATA,
+// env: ZEND_BIN (zend-engine: \`zend-engine mcp\`), RPC_BIN (examples/rpc_call), PORT, DATA,
 // HOME_DIR, AGENT_DIR (Pi's PI_CODING_AGENT_DIR), PROVIDER_LOG, MARKER.
 import {spawn, spawnSync} from 'node:child_process';
 import {createHash} from 'node:crypto';
@@ -73,8 +73,18 @@ try {
 
   // --- one normal turn.
   const NORMAL = 'NORMAL-TURN: say hello';
-  const created = await tool('create_chat', {harness: 'pi', model: 'fake/fake-model', kind: 'chat',
-    sandbox: 'danger-full-access', prompt: NORMAL, wait: true, timeout_secs: 120});
+  // The model catalog is read from Pi on first use and may say "retry" once.
+  let created;
+  for (let attempt = 1; ; attempt++) {
+    try {
+      created = await tool('create_chat', {harness: 'pi', model: 'fake/fake-model', kind: 'chat',
+        sandbox: 'danger-full-access', prompt: NORMAL, wait: true, timeout_secs: 120});
+      break;
+    } catch (e) {
+      if (attempt >= 8 || !/retry/.test(String(e))) throw e;
+      await new Promise(r => setTimeout(r, 1000));
+    }
+  }
   const chatId = created.chat_id ?? created.chatId ?? created.id ?? (typeof created === 'string' ? (created.match(/[0-9a-f-]{36}/) ?? [])[0] : undefined);
   if (!chatId) { console.error('setup: no chat id in', j(created).slice(0, 400)); process.exit(2); }
   console.log(`chat ${chatId}`);
@@ -93,7 +103,11 @@ try {
 
   const filesBefore = sessionFiles();
   const transcriptBefore = await tool('read_chat', {chat: chatId, limit: 100});
-  const chatsBefore = await tool('list_chats', {include_archived: true, limit: 100});
+  // The chat ids only: the list also holds times and statuses that move by themselves.
+  const chatIds = async () => [...new Set(j(await tool('list_chats', {include_archived: true, limit: 100}))
+    .match(/[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}/g) ?? [])].sort();
+  const chatsBefore = await chatIds();
+  check(chatsBefore.includes(chatId), `the chat list names the source (${chatsBefore.length} chat id(s))`);
   check(Object.keys(filesBefore).length === 1, `the source has one Pi session file (${Object.keys(filesBefore).length})`);
 
   // --- two hidden forks: a text answer, then an answer that asks for a tool.
@@ -134,8 +148,8 @@ try {
   check(j(filesAfter) === j(filesBefore), `the source's session file is byte-identical, no new session file (${Object.keys(filesAfter).length} file)`);
   const transcriptAfter = await tool('read_chat', {chat: chatId, limit: 100});
   check(j(transcriptAfter) === j(transcriptBefore), "the source chat's transcript is unchanged");
-  const chatsAfter = await tool('list_chats', {include_archived: true, limit: 100});
-  check(j(chatsAfter) === j(chatsBefore), 'the chat list is unchanged (no new chat)');
+  const chatsAfter = await chatIds();
+  check(j(chatsAfter) === j(chatsBefore), `the chat list has the same chats (no new chat): ${chatsAfter.length}`);
 } catch (e) {
   console.log(`FAIL: ${e.stack ?? e}`);
   failures.push(String(e));
