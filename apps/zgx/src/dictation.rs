@@ -742,8 +742,18 @@ pub struct Dictation {
     texts: zgx_script::Shared,
     ui: zgx::widgets::WeakUi,
     wake: Box<dyn Fn()>,
+    /// The window's host, to save its drafts (`ui.persist`) before words
+    /// count as in one. (Its action holds this weakly, and the window's
+    /// tasks that keep this are cancelled as it closes: no cycle.)
+    host: ScriptHost,
 }
 impl Dictation {
+    /// Every draft on disk now: words a recording marked delivered is no
+    /// longer offered for are in a draft a crash keeps (the composer sends
+    /// `inserted` and `cancel` delivered once its draft holds them).
+    fn save_drafts(&self) {
+        self.host.save();
+    }
     fn publish(&self) {
         let now = json_value(&self.service.borrow().state);
         if self.shared.signal().with_untracked(Value::clone) != now {
@@ -825,6 +835,7 @@ pub fn attach(host: &ScriptHost, ui: zgx::widgets::WeakUi, parts: Parts, wake: i
         lease: RefCell::default(),
         ui,
         wake: Box::new(wake),
+        host: host.clone(),
     });
     let weak = Rc::downgrade(&me);
     host.async_action("dictation.call", move |asked: Value| {
@@ -869,6 +880,7 @@ pub fn attach(host: &ScriptHost, ui: zgx::widgets::WeakUi, parts: Parts, wake: i
                     let serial = args["serial"].as_u64().unwrap_or_default();
                     let index = args["index"].as_u64().unwrap_or(u64::MAX);
                     if let Ok(index) = u32::try_from(index) {
+                        me.save_drafts();
                         me.service.borrow_mut().inserted(serial, Some(index));
                     }
                     Json::Null
@@ -882,6 +894,9 @@ pub fn attach(host: &ScriptHost, ui: zgx::widgets::WeakUi, parts: Parts, wake: i
                     me.service.borrow_mut().stop();
                     Json::Null
                 }
+                // (A cancel sent for a recording that has gone since: no
+                // newer one ends.)
+                Some("cancel") if args["serial"].as_u64().is_some_and(|s| s != me.service.borrow().serial) => Json::Null,
                 Some("cancel") => {
                     me.lease.borrow_mut().take();
                     // Only a held recording the person throws away goes
@@ -894,6 +909,7 @@ pub fn attach(host: &ScriptHost, ui: zgx::widgets::WeakUi, parts: Parts, wake: i
                         !service.locked() && service.session.is_some()
                     };
                     if args["delivered"] == true {
+                        me.save_drafts();
                         let serial = me.service.borrow().serial;
                         me.service.borrow_mut().inserted(serial, None);
                     }

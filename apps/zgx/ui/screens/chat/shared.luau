@@ -1,8 +1,8 @@
 -- What the chat page's parts share: the one composer's draft, what it
 -- carries and the passages quoted into it, each chat's own (as Zend's
 -- composer keeps them, crates/ui composer.rs `drafts` and `attachments`:
--- per chat, a new chat's under its own key, kept for the run, not saved
--- across launches); how tall the docked composer is (the transcript
+-- per chat, a new chat's under its own key; every chat's also kept across
+-- launches, `chat_drafts` and `chat_new_draft` below); how tall the docked composer is (the transcript
 -- leaves that room); and a bump that hands the composer the keys.
 --
 -- The composer binds `text`, `cargo` and `quotes`: the chat shown's. Moving
@@ -204,6 +204,117 @@ ui.effect(function()
 	if now ~= nil or saved_new:peek() ~= nil then
 		saved_new:set(now)
 	end
+end)
+
+-- Every chat's draft (its words, chips and quoted passages; the options
+-- picked in a question aren't), kept across launches as the new chat's is,
+-- by session id: the chat shown's and every one put away, each with when it
+-- last changed (os.time), the most recent `KEPT_DRAFTS`. An empty draft
+-- keeps nothing, so a message sent clears its chat's. A chat the engine no
+-- longer lists (deleted) loses its draft once the list is in (state
+-- "ready"). ui.persist writes 250 ms after a change, off the window's
+-- thread; dictation saves at once before it lets a recording go
+-- (src/dictation.rs), so its words are on disk first.
+local KEPT_DRAFTS = 50
+local saved_drafts = ui.persist("chat_drafts", {} :: { [string]: any })
+-- (Once a run: a reload, or a template's module, finds them out already.)
+local drafts_restored = ui.shared("chat.composer.drafts_restored", false)
+do
+	local saved = saved_drafts:peek()
+	if not drafts_restored:peek() then
+		drafts_restored:set(true)
+		if type(saved) == "table" and next(saved) ~= nil then
+			local all = table.clone(kept:peek())
+			local shown = here:peek()
+			local any = false
+			for id, d in saved do
+				if type(id) == "string" and id ~= "" and id ~= shown and all[id] == nil and type(d) == "table" then
+					-- (Only chips as Zend makes them: a file one whose file
+					-- is gone stays a chip, as the new chat's does.)
+					local cargo = {}
+					for _, c in (if type(d.cargo) == "table" then d.cargo else {}) do
+						if type(c) == "table" and type(c.id) == "string" and type(c.kind) == "string" then
+							table.insert(cargo, c)
+						end
+					end
+					local text = if type(d.text) == "string" then d.text else ""
+					if text ~= "" or #cargo > 0 then
+						all[id] = { text = text, cargo = cargo, quotes = if type(d.quotes) == "table" then d.quotes else {} }
+						any = true
+					end
+				end
+			end
+			if any then
+				kept:set(all)
+			end
+		end
+	end
+end
+-- The chats the engine lists now (nil until it has answered).
+local function listed(): { [string]: boolean }?
+	local now = sessions.now:peek()
+	if now.state ~= "ready" then
+		return nil
+	end
+	local ids: { [string]: boolean } = {}
+	for _, list in { now.chats or {}, now.archived or {} } do
+		for _, c in list do
+			ids[c.id] = true
+		end
+	end
+	for _, list in now.children or {} do
+		for _, c in list do
+			ids[c.id] = true
+		end
+	end
+	return ids
+end
+ui.effect(function()
+	local all = kept:get()
+	local shown = here:get()
+	local text, cargo, quotes = M.text:get(), M.cargo:get(), M.quotes:get()
+	-- (Followed for its "ready" alone: the chats changing every few seconds
+	-- while one runs don't run this.)
+	sessions.state:get()
+	local known = listed()
+	local before = saved_drafts:peek()
+	local stamp = os.time()
+	local out: { [string]: any } = {}
+	local count = 0
+	local function put(id: string, d: any)
+		if id == "" or (known and not known[id]) then
+			return
+		end
+		local words = if type(d.text) == "string" then d.text else ""
+		local chips = if type(d.cargo) == "table" then d.cargo else {}
+		if words == "" and #chips == 0 then
+			return
+		end
+		local was = if type(before) == "table" then before[id] else nil
+		-- (When it changed: kept while it reads as it did.)
+		local at = if type(was) == "table" and was.at and was.text == words and type(was.cargo) == "table" and #was.cargo == #chips then was.at else stamp
+		out[id] = { text = words, cargo = chips, quotes = if type(d.quotes) == "table" then d.quotes else {}, at = at }
+		count += 1
+	end
+	for id, d in all do
+		if id ~= shown and type(d) == "table" then
+			put(id, d)
+		end
+	end
+	put(shown, { text = text, cargo = cargo, quotes = quotes })
+	if count > KEPT_DRAFTS then
+		local order: { { id: string, at: number } } = {}
+		for id, d in out do
+			table.insert(order, { id = id, at = tonumber(d.at) or 0 })
+		end
+		table.sort(order, function(a: { id: string, at: number }, b: { id: string, at: number }): boolean
+			return a.at > b.at
+		end)
+		for i = KEPT_DRAFTS + 1, #order do
+			out[order[i].id] = nil
+		end
+	end
+	saved_drafts:set(out)
 end)
 
 -- Whether a file's name is a picture the window can draw. (zgx decodes
