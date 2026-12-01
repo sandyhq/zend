@@ -166,8 +166,9 @@ test("Projects view P6: two devices of one name are two devices: the level is th
 	-- A second computer with the same name, another id (a top-level chat).
 	app:command("top_on_namesake")
 	app:frames(60)
-	-- Atlas's two device groups, both named alike.
-	expect(times(app, "MacBook Pro")).to_be(2)
+	-- Atlas's two device groups, both named alike, and Borealis's one (all
+	-- on this computer in this fixture).
+	expect(times(app, "MacBook Pro")).to_be(3)
 	expect(saved(app)).to_be("project,device")
 	expect(app:error()).to_be_nil()
 end)
@@ -177,8 +178,9 @@ test("Projects view P6: a namesake device through only a cross-device child brin
 	app:command("child_on_namesake")
 	app:frames(60)
 	-- (The child stands under its parent, on this computer's group; it names
-	-- its own device, which another id makes another device.)
-	expect(times(app, "MacBook Pro")).to_be(1)
+	-- its own device, which another id makes another device.) The level's
+	-- headers: Atlas's and Borealis's one device each.
+	expect(times(app, "MacBook Pro")).to_be(2)
 	local list = seq(app, { "Fix the build", "Probe the namesake", "Write the docs" })
 	expect(names(list)).to_be("Fix the build,Probe the namesake,Write the docs")
 	expect(list[2].lead > list[1].lead).to_be(true)

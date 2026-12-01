@@ -77,6 +77,9 @@ export type Session = {
 	agent: Mark.Name?,
 	-- Regular's second line: where it runs and on what.
 	device: string?,
+	-- The device's id, where the caller has it: what tells two devices of one
+	-- name apart (grouping, comparing); `device` is its name, for showing.
+	device_id: string?,
 	branch: string?,
 	-- The Projects view's: the last segment of the folder it works in, when
 	-- that isn't its own project's folder (a worktree's); nil otherwise.
@@ -188,6 +191,9 @@ export type Props = {
 	-- This device's name: first among the devices, a laptop (the rest are
 	-- remote).
 	here: Live<string?>?,
+	-- Its id, where the caller has it (devices are told apart by id; two may
+	-- share a name).
+	here_id: Live<string?>?,
 	-- Collapsed, it goes (sliding away whole); `island = true` is its rail
 	-- instead: a floating island of its icons, shown while it's collapsed
 	-- (placed by the app over the page, at the window's bottom left).
@@ -322,6 +328,11 @@ local FLY_ROW = WIDE - PAD * 2
 -- Where sessions with no device are listed, by device: its name in the data
 -- (and its group's key), drawn in the locale's words (`named`).
 local UNKNOWN = "Unknown device"
+-- A session's device as the sidebar tells devices apart: its id (two devices
+-- may share a name), else, where the caller has no ids, its name.
+local function device_key(s: { device: string?, device_id: string? }): string
+	return s.device_id or s.device or UNKNOWN
+end
 -- How tall a flyout's list stands before it scrolls: eleven compact rows and
 -- a little of the next, so the cut says there is more.
 local FLY_ROOM = 400
@@ -565,6 +576,9 @@ return ui.component(function(props: Props): Node
 		pinned_ids: { string },
 		everything: { Session },
 		devices: { string },
+		-- (Each device's name, by the key it is told apart by: its id.)
+		device_names: { [string]: string },
+		here_key: string?,
 		-- (Whether the sessions listed, pinned ones too, run on one device
 		-- at most: the Projects tree then has no device level.)
 		one_device: boolean,
@@ -573,7 +587,7 @@ return ui.component(function(props: Props): Node
 	local index = ui.computed(function(): Index
 		local projects = follow(props.projects, {} :: { Project })
 		local here: string? = follow(props.here, nil :: string?)
-		local out: Index = { projects = projects, project_of = {}, by_project = {}, by_id = {}, pinned_ids = {}, everything = {}, devices = {}, one_device = true, here = here }
+		local out: Index = { projects = projects, project_of = {}, by_project = {}, by_id = {}, pinned_ids = {}, everything = {}, devices = {}, device_names = {}, one_device = true, here = here, here_key = nil }
 		for _, p in projects do
 			out.by_project[p.id] = p
 			for _, s in p.sessions do
@@ -587,17 +601,22 @@ return ui.component(function(props: Props): Node
 			table.insert(out.pinned_ids, s.id)
 		end
 		local seen: { [string]: boolean } = {}
-		if here then
+		local here_id: string? = follow(props.here_id, nil :: string?)
+		out.here_key = if here_id then here_id else here
+		for _, s in out.everything do
+			out.device_names[device_key(s)] = s.device or UNKNOWN
+		end
+		if out.here_key then
 			for _, s in out.everything do
-				if s.device == here then
-					table.insert(out.devices, here)
-					seen[here] = true
+				if device_key(s) == out.here_key then
+					table.insert(out.devices, out.here_key :: string)
+					seen[out.here_key :: string] = true
 					break
 				end
 			end
 		end
 		for _, s in out.everything do
-			local d = s.device or UNKNOWN
+			local d = device_key(s)
 			if not seen[d] then
 				seen[d] = true
 				table.insert(out.devices, d)
@@ -605,12 +624,11 @@ return ui.component(function(props: Props): Node
 		end
 		-- (The devices of everything listed: a project's sessions and the
 		-- pinned ones, before any child is put in its parent's group.
-		-- Distinct as the sessions name them, which is how the device
-		-- groups are told apart.)
+		-- Distinct by id, which is how the device groups are told apart.)
 		local on: { [string]: boolean } = {}
 		local count = 0
 		for _, s in out.by_id do
-			local d = s.device or UNKNOWN
+			local d = device_key(s)
 			if not on[d] then
 				on[d] = true
 				count += 1
@@ -806,7 +824,7 @@ local places: State<Places> = props.places or ui.use_state({ pinned = pinned_ids
 		if par == nil then
 			return false, false
 		end
-		return ix.project_of[s.id] ~= ix.project_of[s.parent :: string], (s.device or UNKNOWN) ~= (par.device or UNKNOWN)
+		return ix.project_of[s.id] ~= ix.project_of[s.parent :: string], device_key(s) ~= device_key(par)
 	end
 	local function detail(s: Session, by: Organize, flat_only: boolean?): string
 		local named = parent_line(s, flat_only)
@@ -1902,9 +1920,11 @@ local places: State<Places> = props.places or ui.use_state({ pinned = pinned_ids
 		-- A project's group: the project (a new chat in it); a device's
 		-- inside a project's, its project's too.
 		project: string?,
-		-- A device's group: the device's name; a project's inside a
-		-- device's, that device's too (a new chat in it starts there).
+		-- A device's group: the device (its id, or its name where the caller
+		-- has no ids); a project's inside a device's, that device's too (a
+		-- new chat in it starts there). `device_name`: its name, for showing.
 		device: string?,
+		device_name: string?,
 		-- The project's name, for a device's group inside it (its new chat's
 		-- tooltip).
 		project_name: string?,
@@ -2009,13 +2029,13 @@ local places: State<Places> = props.places or ui.use_state({ pinned = pinned_ids
 		for _, p in ix.projects do
 			for _, s in p.sessions do
 				local home = p
-				local d = s.device or UNKNOWN
+				local d = device_key(s)
 				if across and s.parent ~= nil and not act_now() and nested(s) then
 					local par = ix.by_id[s.parent :: string]
 					local theirs = ix.project_of[s.parent :: string]
 					if par and theirs then
 						home = theirs
-						d = par.device or UNKNOWN
+						d = device_key(par)
 						if theirs ~= p then
 							moved[p.id] = true
 							if not p.icon then
@@ -2023,10 +2043,10 @@ local places: State<Places> = props.places or ui.use_state({ pinned = pinned_ids
 								table.insert(away_project[p.id], s)
 							end
 						end
-						if d ~= (s.device or UNKNOWN) then
-							moved[`device:{s.device or UNKNOWN}`] = true
+						if d ~= device_key(s) then
+							moved[`device:{device_key(s)}`] = true
 							if not p.icon then
-								away_device[s.device or UNKNOWN] = true
+								away_device[device_key(s)] = true
 							end
 						end
 					end
@@ -2040,7 +2060,7 @@ local places: State<Places> = props.places or ui.use_state({ pinned = pinned_ids
 			return if across then stands_in[p.id] or {} else p.sessions
 		end
 		local function on_device(s: Session): string
-			return if across then device_of[s.id] or s.device or UNKNOWN else s.device or UNKNOWN
+			return if across then device_of[s.id] or device_key(s) else device_key(s)
 		end
 		-- One level's groups of `subset` (nil: all; at the top, projects with
 		-- none show too, where a new chat starts), their keys under `prefix`;
@@ -2049,6 +2069,7 @@ local places: State<Places> = props.places or ui.use_state({ pinned = pinned_ids
 		local function level_groups(level: string, subset: { [string]: boolean }?, prefix: string, outer: Group?): { Group }
 			-- (A device the sessions don't name is nowhere a chat can start.)
 			local outer_device = if outer and outer.device and outer.device ~= UNKNOWN then outer.device else nil
+			local outer_device_name = if outer_device then outer.device_name or outer_device else nil
 			local groups: { Group } = {}
 			if level == "project" then
 				for _, p in ix.projects do
@@ -2062,7 +2083,7 @@ local places: State<Places> = props.places or ui.use_state({ pinned = pinned_ids
 					-- listed still, on the device it's inside where it has some.)
 					local away_here = false
 					for _, s in away_project[p.id] or {} do
-						if outer == nil or outer.device == nil or (s.device or UNKNOWN) == outer.device then
+						if outer == nil or outer.device == nil or device_key(s) == outer.device then
 							away_here = true
 						end
 					end
@@ -2080,6 +2101,7 @@ local places: State<Places> = props.places or ui.use_state({ pinned = pinned_ids
 						new_in = true,
 						project = p.id,
 						device = outer_device,
+						device_name = outer_device_name,
 						-- (Only at the top, and only while it holds none.)
 						empty = if subset == nil and p.empty == true and #p.sessions == 0 then true else nil,
 						unused = if subset == nil and p.unused == true and #p.sessions == 0 then true else nil,
@@ -2132,14 +2154,15 @@ local places: State<Places> = props.places or ui.use_state({ pinned = pinned_ids
 					local in_project = outer ~= nil and outer.project ~= nil and d ~= UNKNOWN
 					table.insert(groups, {
 						key = `{prefix}device:{d}`,
-						name = d,
+						name = ix.device_names[d] or d,
 						device = d,
+						device_name = ix.device_names[d] or d,
 						new_in = if in_project then true else nil,
 						project = if in_project then (outer :: Group).project else nil,
 						project_name = if in_project then (outer :: Group).name :: string else nil,
 						sessions = on,
 						tile = function(hidden: () -> boolean, live: Sessions?): Node
-							return group_tile(QUIET, Icon { name = if d == ix.here then "laptop" else "remote-server", size = 12 }, live or on, hidden)
+							return group_tile(QUIET, Icon { name = if d == ix.here_key then "laptop" else "remote-server", size = 12 }, live or on, hidden)
 						end,
 					})
 				end
@@ -2216,7 +2239,7 @@ local places: State<Places> = props.places or ui.use_state({ pinned = pinned_ids
 		local project_name = g.project_name or g.name :: string
 		local key, args = "ds.sidebar.new_chat_in", { name = project_name } :: { [string]: any }
 		if g.device then
-			key, args = "ds.sidebar.new_chat_in_on", { name = project_name, device = g.device }
+			key, args = "ds.sidebar.new_chat_in_on", { name = project_name, device = g.device_name or g.device }
 		end
 		return corner(key, "plus", function()
 			if props.on_new then
@@ -3952,7 +3975,7 @@ local places: State<Places> = props.places or ui.use_state({ pinned = pinned_ids
 			end
 			local out: { Session } = {}
 			for _, s in mine.sessions do
-				if cur.device == nil or cur.device == UNKNOWN or (s.device or UNKNOWN) == cur.device then
+				if cur.device == nil or cur.device == UNKNOWN or device_key(s) == cur.device then
 					table.insert(out, s)
 				end
 			end
@@ -5144,6 +5167,7 @@ fn layer(input:LayerInput)->vec4<f32> {
 					-- (Its project and device: where its new chat starts.)
 					project = g.project,
 					device = g.device,
+					device_name = g.device_name,
 					project_name = g.project_name,
 					shows_tile = g.shows_tile,
 				}, by))

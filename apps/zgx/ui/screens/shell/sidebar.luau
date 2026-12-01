@@ -246,6 +246,12 @@ end
 -- named so, else one of Cloud's; nil for none (Unknown device).
 local function device_named(name: string, project: string?): string?
 	local now = sessions.now:peek()
+	-- (The sidebar's groups carry a device's id: that, where it is one.)
+	for _, d in now.devices do
+		if d.id == name then
+			return d.id
+		end
+	end
 	local own: string? = nil
 	for _, p in now.projects do
 		if p.id == project then
@@ -347,6 +353,7 @@ local shelf = ui.computed(function(): { any }
 			harness = c.harness,
 			agent_icon = c.agent_icon,
 			device = names[c.device] or locale.s("shell.sidebar.unknown_device"),
+			device_id = c.device,
 			branch = c.branch,
 			-- (A child session on the shelf is a row of its own, naming its
 			-- parent.)
@@ -585,6 +592,8 @@ local projects = ui.computed(function(): { ds.SidebarProject }
 			created = c.created,
 			agent = c.agent :: any,
 			device = names[c.device] or locale.s("shell.sidebar.unknown_device"),
+			-- (Its id tells it from a device of the same name.)
+			device_id = c.device,
 			branch = c.branch,
 			-- (The folder it works in, where that isn't its own project's.)
 			folder = folder_of(c.cwd, if c.project then paths[c.project] else nil),
@@ -1685,6 +1694,15 @@ M.Sidebar = ui.component(function(props: Props): Node
 		here = function(): string?
 			local _, here = devices()
 			return here
+		end :: any,
+		here_id = function(): string?
+			local id = sessions.here:get()
+			for _, d in sessions.devices:get() do
+				if d.here then
+					return d.id
+				end
+			end
+			return id
 		end :: any,
 		user = user,
 		top = props.top,
