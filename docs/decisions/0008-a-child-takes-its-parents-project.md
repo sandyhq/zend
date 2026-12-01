@@ -22,9 +22,9 @@ Carve-outs, where nothing is taken, as before:
 - A Cloud chat (`cloud: true`) keeps today's rule: Cloud clones its own repository.
 - A call whose `device` doesn't hold the parent's project takes none: the caller asked for another machine.
 
-The sandbox root rule is unchanged: the peer gate (`crates/rpc/src/peer_gate.rs`) already judges a run by its project and folder, and a child's run is judged as any run in that project (read from the code, not run against a live peer).
+The sandbox root rule is unchanged. On a paired server the peer gate (`crates/engine/src/rpc/peer_gate.rs`, `createChat`) already decides the folder from the project, never from the request: a child of a sandboxed chat stays confined to its parent's folder, in its parent's project only; any other chat without an unconfined grant gets a working copy of the project in Zend's data, not the owner's folder (read from the code, not run against a live peer).
 
-Rejected:
+Rejected (the lead's reasons at the ADR; the plan names only the rule):
 
 - Taking the parent's `cwd` too. A parent often works in a worktree of its own; a child that writes there clashes with it. The project root is the shared default, and `cwd` stays open for the caller.
 - Leaving it to the agents (document `project` better). They seldom pass it, and the sidebar would keep the stray children.
@@ -33,6 +33,6 @@ Rejected:
 ## Consequences
 
 - A behaviour change for every harness that delegates: a child without `project` now works in its parent's repository, with that project's grants on that project's device.
-- On a paired server a child needs the same run grant as its parent's project (`sessions.run.unconfined:<project>` where the parent runs unconfined); where the grant is missing, the run is refused as any run there would be.
+- On a paired server a child works in the project's own folder only with the grant `sessions.run.unconfined:<project>`; without it the gate gives it a working copy, as for any chat there.
 - The tool schema's `project` and `cwd` descriptions, the `create_chats` text and [docs/mcp.md](../mcp.md) state the rule. Tests: `crates/mcp/src/tools.rs` `create_chat_*inherit*` and friends; `crates/engine/tests/it/child_project_root.rs`.
 - Log row D13.
