@@ -92,8 +92,8 @@ How the checks run: on the build server through `infra/dev/on-server.sh` (commit
 
 ## Receipts
 
-<!-- - yes to the proposal at <sha>: owner, <date>: "<words>" -->
+- yes to the proposal at b7b2b3ac: owner, 2026-12-01: "Yes to these generations as planned: Projects view, Improve prompt, Suggest titles. P3: Yes, change it. feat/dev-runner into main before the rest: Yes, merge it once its self-tests pass. Push the branches to github.com/sandyhq/zend and open draft PRs: Yes. Forks of sessions hosted on another device (AI server): Yes. Live cache checks: Up to $0.50 per run. Suggest titles extras: Regenerate button, One retry on a malformed reply, Conflict notice when you renamed meanwhile."
 
 ## Where it stands
 
-2026-12-01: plan round 2 after the review (11 findings acted on), plus the shared runner slice (`feat/dev-runner`, for all three generations); waiting for the owner's yes to the proposal (Gate 2). Step 1 first; then step 2 beside the UI chain 3 → 4 → 5 → 6.
+2026-12-01: owner said yes to the proposal (Gate 2). Next: step 1, feat/dev-runner, by a child; then step 2 beside the UI chain 3 → 4 → 5 → 6.
