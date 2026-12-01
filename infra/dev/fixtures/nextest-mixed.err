@@ -1,0 +1,167 @@
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 0.00s
+────────────
+ Nextest run ID 19e90d89-ef4b-4478-8ea4-a34455cf1b14 with nextest profile: default
+    Starting 8 tests across 2 binaries (1 test skipped)
+  TRY 1 FAIL [   0.005s] (───) scratch-nx tests::fail_plain
+  output ───
+
+    running 1 test
+
+    thread 'tests::fail_plain' (669) panicked at src/lib.rs:30:9:
+    plain failure
+    note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+    test tests::fail_plain ... FAILED
+
+    failures:
+
+    failures:
+        tests::fail_plain
+
+    test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 7 filtered out; finished in 0.00s
+
+
+        PASS [   0.006s] (1/8) scratch-nx::it pass_plain
+  TRY 1 FAIL [   0.007s] (───) scratch-nx tests::flaky_once
+  output ───
+
+    running 1 test
+
+    thread 'tests::flaky_once' (675) panicked at src/lib.rs:44:13:
+    first attempt fails
+    note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+    test tests::flaky_once ... FAILED
+
+    failures:
+
+    failures:
+        tests::flaky_once
+
+    test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 7 filtered out; finished in 0.00s
+
+
+        PASS [   0.008s] (2/8) scratch-nx tests::pass_plain
+  TRY 2 PASS [   0.005s] (3/8) scratch-nx tests::flaky_once
+  TRY 2 FAIL [   0.006s] (───) scratch-nx tests::fail_plain
+  output ───
+
+    running 1 test
+
+    thread 'tests::fail_plain' (682) panicked at src/lib.rs:30:9:
+    plain failure
+    note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+    test tests::fail_plain ... FAILED
+
+    failures:
+
+    failures:
+        tests::fail_plain
+
+    test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 7 filtered out; finished in 0.00s
+
+
+  TRY 3 FAIL [   0.005s] (4/8) scratch-nx tests::fail_plain
+  output ───
+
+    running 1 test
+
+    thread 'tests::fail_plain' (684) panicked at src/lib.rs:30:9:
+    plain failure
+    note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+    test tests::fail_plain ... FAILED
+
+    failures:
+
+    failures:
+        tests::fail_plain
+
+    test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 7 filtered out; finished in 0.00s
+
+
+        LEAK [   0.208s] (5/8) scratch-nx tests::leaky_pass
+ TRY 1 FL+LK [   0.209s] (───) scratch-nx tests::leaky_fail
+  output ───
+
+    running 1 test
+
+    thread 'tests::leaky_fail' (677) panicked at src/lib.rs:56:9:
+    fails and leaks
+    note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+    test tests::leaky_fail ... FAILED
+
+    failures:
+
+    failures:
+        tests::leaky_fail
+
+    test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 7 filtered out; finished in 0.00s
+
+
+ TRY 2 FL+LK [   0.207s] (───) scratch-nx tests::leaky_fail
+  output ───
+
+    running 1 test
+
+    thread 'tests::leaky_fail' (686) panicked at src/lib.rs:56:9:
+    fails and leaks
+    note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+    test tests::leaky_fail ... FAILED
+
+    failures:
+
+    failures:
+        tests::leaky_fail
+
+    test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 7 filtered out; finished in 0.00s
+
+
+ TRY 3 FL+LK [   0.208s] (6/8) scratch-nx tests::leaky_fail
+  output ───
+
+    running 1 test
+
+    thread 'tests::leaky_fail' (689) panicked at src/lib.rs:56:9:
+    fails and leaks
+    note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+    test tests::leaky_fail ... FAILED
+
+    failures:
+
+    failures:
+        tests::leaky_fail
+
+    test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 7 filtered out; finished in 0.00s
+
+
+TRY 1 TRMNTG [>  1.000s] (───) scratch-nx tests::slow_fail
+   TRY 1 TMT [   1.002s] (───) scratch-nx tests::slow_fail
+  output ───
+
+    running 1 test
+
+    (test timed out)
+
+TRY 1 TRMNTG [>  1.000s] (───) scratch-nx tests::slow_pass
+TIMEOUT-PASS [   1.005s] (7/8) scratch-nx tests::slow_pass
+TRY 2 TRMNTG [>  1.000s] (───) scratch-nx tests::slow_fail
+   TRY 2 TMT [   1.002s] (───) scratch-nx tests::slow_fail
+  output ───
+
+    running 1 test
+
+    (test timed out)
+
+TRY 3 TRMNTG [>  1.000s] (───) scratch-nx tests::slow_fail
+   TRY 3 TMT [   1.002s] (8/8) scratch-nx tests::slow_fail
+  output ───
+
+    running 1 test
+
+    (test timed out)
+
+────────────
+     Summary [   3.009s] 8 tests run: 5 passed (1 flaky, 1 leaky), 2 failed, 1 timed out, 1 skipped
+   FLAKY 2/3 [   0.005s] (3/8) scratch-nx tests::flaky_once
+  TRY 3 FAIL [   0.005s] (4/8) scratch-nx tests::fail_plain
+ TRY 3 FL+LK [   0.208s] (6/8) scratch-nx tests::leaky_fail
+   TRY 3 TMT [   1.002s] (8/8) scratch-nx tests::slow_fail
+error: test run failed

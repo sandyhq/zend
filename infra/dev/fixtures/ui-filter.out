@@ -1,0 +1,4 @@
+ok   shared name (0 ms)
+ok   shared name (0 ms)
+FAIL (file) (/tmp/zs/tests/gamma.test.luau)
+     syntax error: /tmp/zs/tests/gamma.test.luau:2: Expected identifier when parsing variable name, got <eof>
