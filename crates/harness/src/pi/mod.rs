@@ -1784,7 +1784,7 @@ mod tests {
             fallback_prompt: String::new(),
             ..Default::default()
         };
-        let (file, _) = pi.native_fork(&request, &native, &store, None, &CancellationToken::new()).await.unwrap();
+        let (file, _) = pi.native_fork(&request, &native, &store, None, &crate::CancellationToken::new()).await.unwrap();
         assert!(file.starts_with(state.join("sessions")), "{}", file.display());
         assert!(store.admits(&file));
         let text = std::fs::read_to_string(&file).unwrap();
@@ -1862,7 +1862,7 @@ mod tests {
             fallback_prompt: String::new(),
             ..Default::default()
         };
-        assert!(pi.native_fork(&request, &native, &store, None, &CancellationToken::new()).await.is_err());
+        assert!(pi.native_fork(&request, &native, &store, None, &crate::CancellationToken::new()).await.is_err());
         assert_eq!(leftovers(), Vec::<String>::new());
 
         // The host's own session, but its Pi names a file outside its
@@ -1874,7 +1874,7 @@ mod tests {
         std::fs::write(&victim, session).unwrap();
         std::fs::write(work.join("report-file"), victim.display().to_string()).unwrap();
         let native = zend_proto::NativeFork { session_file: source.display().to_string(), ..native };
-        assert!(pi.native_fork(&request, &native, &store, None, &CancellationToken::new()).await.is_err());
+        assert!(pi.native_fork(&request, &native, &store, None, &crate::CancellationToken::new()).await.is_err());
         assert_eq!(std::fs::read_to_string(&victim).unwrap(), session, "the named file kept");
         assert_eq!(std::fs::read_to_string(&source).unwrap(), session);
         assert_eq!(leftovers(), Vec::<String>::new());
