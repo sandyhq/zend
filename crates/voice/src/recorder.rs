@@ -532,6 +532,40 @@ mod tests {
         assert_eq!(events.last(), Some(&Event::Ended { reason: EndReason::DeviceLost }));
     }
 
+    /// A second of sound at each read; after the first, `lost` samples
+    /// were dropped.
+    struct Lossy {
+        lost: u64,
+        read: bool,
+    }
+    impl Source for Lossy {
+        fn rate(&self) -> u32 {
+            16_000
+        }
+        fn read(&mut self, out: &mut Vec<f32>) -> Status {
+            out.extend(std::iter::repeat_n(0.1, 16_000));
+            self.read = true;
+            Status::Live
+        }
+        fn dropped(&self) -> u64 {
+            if self.read { self.lost } else { 0 }
+        }
+    }
+
+    #[test]
+    fn recorder_dropped_count_is_told_when_the_limit_ends_it() {
+        let root = tempfile::tempdir().unwrap();
+        let journal = Journal::create(root.path(), "lossy", Kind::Dictation, serde_json::Value::Null).unwrap();
+        let options = Options { limit: Some(Duration::from_millis(500)), ..fast() };
+        let mut recorder = Recorder::start(journal, Lossy { lost: 480, read: false }, options).unwrap();
+        let events: Vec<_> = recorder.events().unwrap().collect();
+        let outcome = recorder.wait().unwrap();
+        assert_eq!(outcome, Outcome { reason: EndReason::Limit, frames: 8_000, dropped: 480 });
+        let told = events.iter().rposition(|e| matches!(e, Event::Dropped(_)));
+        let ended = events.iter().position(|e| matches!(e, Event::Ended { .. })).unwrap();
+        assert!(told.is_some_and(|t| t < ended && events[t] == Event::Dropped(480)), "the dropped count before Ended: {events:?}");
+    }
+
     #[test]
     fn recorder_unread_events_stay_few() {
         let root = tempfile::tempdir().unwrap();

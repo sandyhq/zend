@@ -802,3 +802,113 @@ fn the_page_shows_the_words_while_recording_and_the_limit_warning() {
     wait(&mut app, &ideas, "the warning", |a| a.shown("#ideas-limit-warning"));
     assert_eq!(app.error(), None);
 }
+
+/// Sound that arrives at once, as [Scripted]; once read, `lost` samples
+/// were dropped (the computer fell behind the microphone).
+struct Lossy {
+    inner: Scripted,
+    lost: u64,
+}
+impl VoiceSource for Lossy {
+    fn rate(&self) -> u32 {
+        self.inner.rate
+    }
+    fn read(&mut self, out: &mut Vec<f32>) -> Status {
+        self.inner.read(out)
+    }
+    fn dropped(&self) -> u64 {
+        if self.inner.given { self.lost } else { 0 }
+    }
+}
+
+#[test]
+fn ideas_dropped_audio_is_told_on_the_page() {
+    let tmp = tempfile::tempdir().unwrap();
+    let (mut p, _fake) = parts(tmp.path(), Ok((Vec::new(), 16_000)), true);
+    p.source = Arc::new(|_device| {
+        let inner = Scripted { samples: vec![0.2; 16_000], rate: 16_000, given: false };
+        Ok(Box::new(Lossy { inner, lost: 4_800 }) as Box<dyn VoiceSource>)
+    });
+    let mut service = Service::new(p);
+    record(&mut service);
+    let state = service.state();
+    assert_eq!(state["recording"]["dropped"], 4_800, "{state}");
+    let (mut app, ideas) = mount(service);
+    app.click("#sidebar-ideas");
+    wait(&mut app, &ideas, "the page", |a| a.find("#ideas-page").is_some());
+    wait(&mut app, &ideas, "the notice", |a| a.texts().iter().any(|t| t.contains("Part of the recording was lost")));
+    assert_eq!(app.error(), None);
+}
+
+#[test]
+fn ideas_an_unreadable_memo_record_keeps_its_journal() {
+    let tmp = tempfile::tempdir().unwrap();
+    let (p, fake) = parts(tmp.path(), Ok((vec![0.3; 24_000], 16_000)), true);
+    let mut service = Service::new(p);
+    let id = record(&mut service);
+    assert_eq!(service.state()["items"][0]["transcript"], "transcribing");
+    // The memo's record can't be read any more (a damaged file).
+    std::fs::write(tmp.path().join(format!("{id}.json")), b"{ not json").unwrap();
+    fake.answer.send(Ok("call the plumber".into())).unwrap();
+    until(&mut service, "the take settles", |s| !s.needs_poll());
+    std::thread::sleep(Duration::from_millis(300));
+    assert_eq!(journals(tmp.path()), 1, "the journal keeps the words the memo couldn't take");
+
+    // Started again: the memo is made again from its journal, words and all.
+    drop(service);
+    drop(fake);
+    released(tmp.path());
+    let (p, _fake) = parts(tmp.path(), Ok((Vec::new(), 16_000)), true);
+    let mut again = Service::new(p);
+    until(&mut again, "the memo again", |s| !s.needs_poll());
+    let state = again.state();
+    assert_eq!(state["items"][0]["id"], id.as_str(), "{state}");
+    assert_eq!(state["items"][0]["text"], "call the plumber", "{state}");
+    assert_eq!(state["items"][0]["transcript"], "done", "{state}");
+    assert_eq!(again.store().unwrap().audio(&id).unwrap().0.len(), 24_000);
+    journals_gone(tmp.path());
+}
+
+#[test]
+fn ideas_a_leftover_journal_whose_wav_is_unreadable_is_kept_and_saved_again() {
+    let tmp = tempfile::tempdir().unwrap();
+    let (p, fake) = parts(tmp.path(), Ok((vec![0.3; 24_000], 16_000)), true);
+    let mut service = Service::new(p);
+    let id = record(&mut service);
+    // The app quits while it transcribes: its journal is left, finished.
+    drop(service);
+    drop(fake);
+    released(tmp.path());
+    let dir = std::fs::read_dir(tmp.path().join("recordings")).unwrap().flatten().map(|e| e.path()).find(|p| p.is_dir()).unwrap();
+    {
+        // Its words got into the journal and the memo's record says done,
+        // but the WAV's rename never reached the disk.
+        let mut j = Journal::open(&dir).unwrap();
+        let indices: Vec<u32> = j.segments().iter().map(|s| s.index).collect();
+        for index in indices {
+            j.update(index, |s| {
+                s.state = journal::State::Done;
+                s.text = Some("hello there".into());
+                s.source = Some("codex".into());
+            })
+            .unwrap();
+        }
+    }
+    let record = tmp.path().join(format!("{id}.json"));
+    let mut idea: Idea = serde_json::from_slice(&std::fs::read(&record).unwrap()).unwrap();
+    idea.text = "hello there".into();
+    idea.transcript = Some(Transcript::Done);
+    std::fs::write(&record, serde_json::to_vec(&idea).unwrap()).unwrap();
+    let wav = tmp.path().join(format!("{id}.wav"));
+    std::fs::remove_file(&wav).unwrap();
+
+    let (p, _fake) = parts(tmp.path(), Ok((Vec::new(), 16_000)), true);
+    let mut again = Service::new(p);
+    until(&mut again, "the start", |s| !s.needs_poll());
+    std::thread::sleep(Duration::from_millis(100));
+    assert!(wav.is_file() || journals(tmp.path()) == 1, "the audio is neither in the memo nor in a journal");
+    assert!(wav.is_file(), "the memo's WAV is written again from the journal");
+    assert_eq!(again.store().unwrap().audio(&id).unwrap().0.len(), 24_000);
+    assert_eq!(again.state()["items"][0]["text"], "hello there");
+    journals_gone(tmp.path());
+}

@@ -814,6 +814,37 @@ mod tests {
     }
 
     #[test]
+    fn journal_rollback_after_an_unsynced_cut_keeps_the_tail() {
+        let root = tempfile::tempdir().unwrap();
+        let head = ramp(1_000, 0);
+        let tail = ramp(800, 3_000);
+        let mut j = Journal::create(root.path(), "r", Kind::Dictation, serde_json::Value::Null).unwrap();
+        j.append(&head).unwrap();
+        j.append(&tail).unwrap();
+        j.sync().unwrap();
+        let dir = j.dir().to_owned();
+        let before = std::fs::read(dir.join(FILE)).unwrap();
+        // The new journal is renamed into place, but the folder's fsync
+        // fails: the rename may not survive a power loss.
+        FAIL_DIR_SYNC.with(|n| n.set(1));
+        assert_eq!(j.cut_at(1_000).unwrap(), Some(0));
+        FAIL_DIR_SYNC.with(|n| n.set(0));
+        drop(j);
+        // Power loss: the old journal.json comes back (it names one open
+        // segment, seg-0000), the new one is lost.
+        std::fs::write(dir.join(FILE), &before).unwrap();
+
+        let recovered = Journal::open(&dir).unwrap();
+        let mut audio = Vec::new();
+        for s in recovered.segments() {
+            audio.extend(recovered.read_segment(s.index).unwrap());
+        }
+        let all = [head, tail].concat();
+        assert_eq!(audio.len(), all.len(), "frames after the rollback: {:?}", recovered.segments());
+        assert_eq!(audio, all);
+    }
+
+    #[test]
     fn journal_dir_sync_fails_memory_holds_what_the_disk_says_and_warns() {
         let root = tempfile::tempdir().unwrap();
         let mut j = Journal::create(root.path(), "w", Kind::Dictation, serde_json::Value::Null).unwrap();

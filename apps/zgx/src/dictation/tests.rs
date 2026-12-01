@@ -8,6 +8,8 @@ struct Fake {
     stopped: Rc<Cell<bool>>,
     level: Rc<Cell<f32>>,
     seconds: f64,
+    /// What the journal was told is in a draft, call by call.
+    delivered: Rc<RefCell<Vec<Option<Vec<u32>>>>>,
 }
 impl Recording for Fake {
     fn poll(&mut self) -> Option<Event> {
@@ -28,7 +30,11 @@ impl Recording for Fake {
         PathBuf::from("/nonexistent/dictation-test")
     }
     fn deliverer(&self) -> Deliver {
-        Rc::new(|_| Ok(()))
+        let delivered = self.delivered.clone();
+        Rc::new(move |indices| {
+            delivered.borrow_mut().push(indices.map(<[u32]>::to_vec));
+            Ok(())
+        })
     }
 }
 impl Drop for Fake {
@@ -53,6 +59,7 @@ struct Handles {
     cancelled: Rc<Cell<bool>>,
     stopped: Rc<Cell<bool>>,
     level: Rc<Cell<f32>>,
+    delivered: Rc<RefCell<Vec<Option<Vec<u32>>>>>,
 }
 fn service(locked: bool) -> (Service, Handles) {
     let h = Handles {
@@ -60,6 +67,7 @@ fn service(locked: bool) -> (Service, Handles) {
         cancelled: Rc::default(),
         stopped: Rc::default(),
         level: Rc::default(),
+        delivered: Rc::default(),
     };
     let mut s = Service::new(parts(None));
     s.begin(
@@ -69,6 +77,7 @@ fn service(locked: bool) -> (Service, Handles) {
             stopped: h.stopped.clone(),
             level: h.level.clone(),
             seconds: 5.0,
+            delivered: h.delivered.clone(),
         }),
         BTreeSet::new(),
     );
@@ -108,6 +117,31 @@ fn dictation_levels_follow_the_microphone_at_slot_rate_while_listening() {
     s.poll();
     assert_eq!(s.take_levels(), None);
     assert_eq!(s.poll_wait(), Duration::from_millis(40));
+}
+#[test]
+fn dictation_hold_delivers_only_what_it_got() {
+    // Words, and none ("no speech"): either way the draft's ack covers only
+    // the segments whose text reached it.
+    for words in ["hola", "  "] {
+        let (mut s, h) = service(false);
+        s.stop();
+        h.events.borrow_mut().extend([
+            text(0, words),
+            // Segment 1's words are in its journal (Done), but the folder's
+            // fsync failed: the queue said Kept, and no text came here.
+            Event::Kept { index: 1, error: "Input/output error".into() },
+            Event::Ended { reason: EndReason::Stopped, frames: 2 },
+            Event::Settled { kept: 1 },
+        ]);
+        s.poll();
+        assert_eq!(s.state["phase"], "final", "{words:?}");
+        assert_eq!(s.state["text"], words.trim());
+        // What the host's `cancel { delivered = true }` does once the
+        // draft has them.
+        let serial = s.serial;
+        s.inserted(serial, None);
+        assert_eq!(*h.delivered.borrow(), [Some(vec![0])], "{words:?}: segment 1's words never reached the draft");
+    }
 }
 #[test]
 fn dictation_cancel_stops_capture_and_publishes_no_stale_text() {

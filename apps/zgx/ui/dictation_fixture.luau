@@ -26,6 +26,12 @@ ui.command { id = "levels", run = function() D.levels:set({ 1, 0.5, 0 }) end }
 ui.command { id = "starting", run = function() D.state:set({ serial = serial, phase = "starting", target = "main" }) end }
 ui.command { id = "finalizing", run = function() D.state:set({ serial = serial, phase = "finalizing", target = "main" }) end }
 ui.command { id = "fail", run = function() D.state:set({ serial = serial, phase = "failed", error = "Unavailable" }) end }
+-- The writer failed (a full disk): the words it got come, then it settles.
+ui.command { id = "final_failed", run = function()
+	D.state:set({ serial = serial, phase = "final", ended = "failed", error = "Couldn't write the recording: No space left on device", text = "partial words" })
+end }
+-- The computer fell behind the microphone: samples were lost.
+ui.command { id = "dropped", run = function() D.state:set({ serial = serial, phase = "listening", target = "main", dropped = 4800 }) end }
 -- What the host says, as strings the test reads.
 local seen = {
 	phase = ui.state("dictation_phase", ""), ended = ui.state("dictation_ended", ""),

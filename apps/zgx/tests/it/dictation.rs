@@ -175,6 +175,56 @@ fn dictation_send_waits_for_final_and_empty_speech_never_sends() {
 }
 
 #[test]
+fn dictation_write_fails_puts_the_words_in_the_draft_and_does_not_send() {
+    // Held: Send pressed while it finishes, then the writer fails.
+    let (mut a, heard) = at("dictation_fixture.luau", true);
+    a.click("role:textbox \"Message\"");
+    a.frames(2);
+    command(&mut a, "begin");
+    a.keys("Enter");
+    a.frames(3);
+    command(&mut a, "final_failed");
+    a.frames(5);
+    assert_eq!(state(&a, "dictation_sent"), "", "a failed recording is not sent");
+    assert_eq!(state(&a, "dictation_draft"), "partial words");
+    assert!(a.texts().iter().any(|t| t.contains("No space left on device")), "the error is shown: {:?}", a.texts());
+    let cancels: Vec<Json> = heard.borrow().iter().filter(|o| o["op"] == "cancel").cloned().collect();
+    assert!(cancels.iter().all(|c| c["discard"] != true), "its journal stays: {cancels:?}");
+
+    // Locked: its words came in, Send pressed, then the writer fails.
+    let (mut a, heard) = at("dictation_fixture.luau", true);
+    a.click("role:textbox \"Message\"");
+    a.frames(2);
+    tap(&mut a);
+    assert!(a.wait_until(|_| ops(&heard, "lock") == 1));
+    texts(&a, 1, &[(0, "one")]);
+    a.click("role:textbox \"Message\"");
+    a.keys("Enter");
+    a.frames(3);
+    let failed = json!({"phase":"done", "serial":1, "locked":true, "ended":"failed", "error":"Couldn't write the recording: Input/output error"});
+    a.host.shared("dictation", Value::Nil).set(Value::from_json(&failed.to_string()).unwrap());
+    a.frames(10);
+    assert_eq!(state(&a, "dictation_sent"), "", "a failed locked recording is not sent");
+    assert_eq!(draft(&mut a), "one");
+    assert!(a.texts().iter().any(|t| t.contains("Input/output error")), "the error is shown: {:?}", a.texts());
+    assert_eq!(a.error(), None);
+}
+
+#[test]
+fn dictation_dropped_audio_is_told() {
+    let mut a = app();
+    command(&mut a, "begin");
+    command(&mut a, "dropped");
+    a.frames(5);
+    assert!(
+        a.texts().iter().any(|t| t.contains("Part of the recording was lost")),
+        "a notice that audio was dropped: {:?}",
+        a.texts()
+    );
+    assert_eq!(a.error(), None);
+}
+
+#[test]
 fn dictation_send_button_preserves_the_draft_until_finalization() {
     let mut a = app();
     a.type_text("role:textbox \"Message\"", "draft ");
