@@ -2,6 +2,11 @@
 
 Changes of this fork (sandyhq/zend), newest first. Upstream changes are in the git history.
 
+## 2026-12-01
+
+### Added
+- Projects view, a child under its parent (plan `.work/goal.md` P2): grouped by project or device, a child session stands under its parent whatever its own project or device (another project, another device in both Organize orders, no project), once; its tile, second line (its own project and device), filters and its paging stay its own, a child waiting on you keeps its parent shown past Show more, and a group the rerouting leaves empty goes (no "Chats" header for a projectless child). Where nesting doesn't apply (parent archived or filtered out, Nest child sessions off, pinned, another hand section) it stands flat in its own group, naming its parent; the collapsed rail's flyouts list by ownership as before; Activity unchanged (`apps/zgx/ui/ds/sidebar.luau` `nested`, `groups_of`, `crosses`; tests `apps/zgx/ui/tests/sidebar_projects_nesting.test.luau`).
+
 ## 2026-11-28
 
 ### Added
