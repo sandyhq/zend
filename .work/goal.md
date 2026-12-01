@@ -78,8 +78,8 @@ How the checks run: on the build server through `infra/dev/on-server.sh` (commit
 - [x] 6. P8 (after 5): the chat's cwd against its own project's path (`account/sessions.luau` 54-69, 115; not the repository group's checkout, `screens/shell/sidebar.luau` 474-489) to the row; `ds/session_row.luau` 462-472; branch beside "child of" (`ds/sidebar.luau` 749-763); "Activity unchanged: rows name no worktree folder" — doer: child
 - [x] 7. ADR `docs/decisions/0008-a-child-takes-its-parents-project.md` (a child takes its parent's project; the folder change; the carve-outs) and row D13; check the children's doc lines against the promises — doer: self
 - [x] 8. All promise checks at the lead's HEAD with `CHECKOUT=zend-projects-view` (`zen.sh check`), suites included — doer: child
-- [ ] 9. Review round by GPT-6.2 Sol (the code is Claude's), into `.work/reports/review.md` — doer: child
-- [ ] 10. Stage on the server host (`infra/dev/on-server.sh --host infra/dev/stage.sh`, in the background, polled), bring `zend-next` over, check `BUILT_FROM` names HEAD, smoke it as an offscreen stand-in (docs/reference/test-instance.md: engine starts, `zend status` answers, window loads with `ZGX_OFFSCREEN=1`); the owner installs — doer: child
+- [x] 9. Review round by GPT-6.2 Sol (the code is Claude's), into `.work/reports/review.md` — doer: child
+- [x] 10. Stage on the server host (`infra/dev/on-server.sh --host infra/dev/stage.sh`, in the background, polled), bring `zend-next` over, check `BUILT_FROM` names HEAD, smoke it as an offscreen stand-in (docs/reference/test-instance.md: engine starts, `zend status` answers, window loads with `ZGX_OFFSCREEN=1`); the owner installs — doer: child
 - [ ] 11. At close: remove `.work/baseline/` in the close commit, with `goal.md` — doer: self
 
 ## Lessons
@@ -97,4 +97,4 @@ How the checks run: on the build server through `infra/dev/on-server.sh` (commit
 
 ## Where it stands
 
-2026-12-01: owner said yes to the proposal (Gate 2). Steps 1-8 done: zen check at c0321f66 exit 0, 14 promises kept, the owner's install open (gaps: review, Lessons, open steps). Next: step 9, the GPT review into .work/reports/review.md.
+2026-12-01: owner said yes to the proposal (Gate 2). Steps 1-10 done. Review R1-R6 fixed test first (fae1538c); promise 13 rerun passes (a_kill_mid_save_loses_and_doubles_nothing flakes on its fixed 40 ms sleep: backlog at close). Staged fae1538c as ~/.local/opt/zend-next, offscreen smoke ok. Open: the owner installs; the installed build is feat/voice-recording (ee345c32, 72 commits not in this branch). Next: owner install, then step 11 close.
