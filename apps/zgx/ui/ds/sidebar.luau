@@ -90,6 +90,8 @@ export type Session = {
 	-- the top).
 	shelf: string?,
 	rank: number?,
+	-- Put to sleep (either view): its corner counts down to its wake.
+	asleep: boolean?,
 	-- A child session: the chat that started it (`parent`), its title, and
 	-- whether it stands in the same list as that chat (`parent_here`: the
 	-- same group and device), where it nests under it while `nest_children`
@@ -2646,6 +2648,18 @@ local places: State<Places> = props.places or ui.use_state({ pinned = pinned_ids
 			expanded:set(e)
 		end)
 	end
+	-- A parent's seen and idle children (Projects): listed or folded behind
+	-- its "N done" row (kept in `expanded`: folded until opened).
+	local function done_fold(id: string): Fold
+		local key = `done:{id}`
+		return fold_of(key, function(): boolean
+			return expanded:peek()[key] == true
+		end, function(on: boolean)
+			local e = table.clone(expanded:peek())
+			e[key] = if on then true else nil
+			expanded:set(e)
+		end)
+	end
 	-- A section folded or opened from outside (the caller's `folded`: on
 	-- another device, say), or the empty projects': its fold plays as a
 	-- click's would.
@@ -2817,6 +2831,8 @@ local places: State<Places> = props.places or ui.use_state({ pinned = pinned_ids
 		-- A pager's own key, where it isn't its group's sessions' (an outer
 		-- group's inner groups: `{key}/groups`).
 		pkey: string?,
+		-- A "N done" row: the parent whose seen and idle children it folds.
+		pid: string?,
 		-- The empty projects' row: the projects (their tiles stack on it).
 		gs: { Group }?,
 		-- A child session nested under its parent (`nest`: one step in, on
@@ -2828,7 +2844,9 @@ local places: State<Places> = props.places or ui.use_state({ pinned = pinned_ids
 	}
 	-- The child sessions nested in a list: each one's parent, and how many a
 	-- parent has there.
-	type Nest = { parent_of: { [string]: string }, kids: { [string]: number } }
+	-- (`done`: those the Projects view folds behind "N done", seen and idle,
+	-- and how many (`done_n`) a parent has.)
+	type Nest = { parent_of: { [string]: string }, kids: { [string]: number }, done: { [string]: boolean }, done_n: { [string]: number } }
 	type Shape = { items: { Item }, at: { [string]: number }, counts: { [string]: number } }
 	local function build_shape(by: Organize, act: boolean?): Shape
 		shape:get()
@@ -2867,7 +2885,10 @@ local places: State<Places> = props.places or ui.use_state({ pinned = pinned_ids
 			for _, s in all do
 				by_id[s.id] = s
 			end
-			local nest: Nest = { parent_of = {}, kids = {} }
+			local nest: Nest = { parent_of = {}, kids = {}, done = {}, done_n = {} }
+			-- (Projects only: Activity lists every child. A child in a state,
+			-- asleep or open stays listed.)
+			local folds_done = not act_now()
 			local under: { [string]: { Session } } = {}
 			for _, s in all do
 				local pid = s.parent
@@ -2875,8 +2896,23 @@ local places: State<Places> = props.places or ui.use_state({ pinned = pinned_ids
 				if pid and by_id[pid] and by_id[pid].parent == nil and nested(s) then
 					nest.parent_of[s.id] = pid
 					nest.kids[pid] = (nest.kids[pid] or 0) + 1
+					if folds_done and s.status == nil and not s.asleep and s.id ~= open_id then
+						nest.done[s.id] = true
+						nest.done_n[pid] = (nest.done_n[pid] or 0) + 1
+					end
 					under[pid] = under[pid] or {}
 					table.insert(under[pid], s)
+				end
+			end
+			-- (One done child is listed: a row folding one saves no row.)
+			for kid, pid in nest.parent_of do
+				if nest.done[kid] and (nest.done_n[pid] or 0) < 2 then
+					nest.done[kid] = nil
+				end
+			end
+			for pid, n in nest.done_n do
+				if n < 2 then
+					nest.done_n[pid] = nil
 				end
 			end
 			if next(nest.parent_of) == nil then
@@ -2913,6 +2949,14 @@ local places: State<Places> = props.places or ui.use_state({ pinned = pinned_ids
 				end
 				local with = table.clone(c)
 				table.insert(with, kf)
+				-- Seen and idle (Projects): behind its parent's "N done".
+				if kids.done[sess.id] then
+					local df = done_fold(pid)
+					if not df.present then
+						return nil
+					end
+					table.insert(with, df)
+				end
 				return with
 			end
 		end
@@ -2968,6 +3012,23 @@ local places: State<Places> = props.places or ui.use_state({ pinned = pinned_ids
 					last_top = i
 				end
 			end
+			-- A parent's "N done" row: after the last of its rows listed (its
+			-- children folded away, after it), while its children show.
+			local done_after: { [number]: string } = {}
+			local done_rows: { [string]: boolean } = {}
+			if nest then
+				local last_of: { [string]: number } = {}
+				for i, s in sessions do
+					local fam = nest.parent_of[s.id] or s.id
+					if (nest.done_n[fam] or 0) > 0 and at_of[fam] and kids_fold(fam).present then
+						last_of[fam] = i
+					end
+				end
+				for fam, i in last_of do
+					done_after[i] = fam
+					done_rows[fam] = true
+				end
+			end
 			local j = 0
 			-- (Its own local: the captured one isn't narrowed in here.)
 			local moving = d
@@ -2989,7 +3050,7 @@ local places: State<Places> = props.places or ui.use_state({ pinned = pinned_ids
 					by = row_by,
 					list = list,
 					index = if dragged then j + 1 else j,
-					last = if kid then last_kid[kid] == i else i == last_top and not tail,
+					last = if kid then last_kid[kid] == i and not done_rows[kid] else i == last_top and not tail,
 					nest = kid ~= nil,
 					nest_through = kid ~= nil and (at_of[kid :: string] < last_top or tail == true),
 					kids = if nest then nest.kids[s.id] else nil,
@@ -2998,6 +3059,28 @@ local places: State<Places> = props.places or ui.use_state({ pinned = pinned_ids
 						return session_h(s, row_by) + gap_after
 					end,
 				})
+				local fam = done_after[i]
+				if fam then
+					-- (Under the parent's own folds, and its children's.)
+					local under = table.clone(chains[fam])
+					table.insert(under, kids_fold(fam))
+					add({
+						kind = "done",
+						key = `done:{fam}`,
+						place = place,
+						chain = under,
+						pid = fam,
+						n = (nest :: Nest).done_n[fam],
+						list = list,
+						nest = true,
+						nest_through = at_of[fam] < last_top or tail == true,
+						last = true,
+						trunk = trunk,
+						base = function(): number
+							return SLOT + gap_after
+						end,
+					})
+				end
 			end
 			gap_rows(list, j + 1, chain, place)
 			counts[list] = j
@@ -3342,9 +3425,15 @@ local places: State<Places> = props.places or ui.use_state({ pinned = pinned_ids
 						end
 					end
 				end
-				for i, sess in all do
+				-- (A child folded behind "N done" takes no place of the first few.)
+				local shown_so_far = 0
+				for _, sess in all do
 					local pid = if nest then nest.parent_of[sess.id] else nil
-					if i <= GROUP_FIRST or sess.id == open_id or peeks(sess) or held_up[sess.id] or (pid ~= nil and within[pid :: string]) then
+					if pid ~= nil and (nest :: Nest).done[sess.id] and not done_fold(pid :: string).present and not peeks(sess) and sess.id ~= open_id then
+						continue
+					end
+					shown_so_far += 1
+					if shown_so_far <= GROUP_FIRST or sess.id == open_id or peeks(sess) or held_up[sess.id] or (pid ~= nil and within[pid :: string]) then
 						within[sess.id] = true
 					else
 						past += 1
@@ -3811,6 +3900,66 @@ local places: State<Places> = props.places or ui.use_state({ pinned = pinned_ids
 		local function hidden(): boolean
 			return not open:get()
 		end
+		-- A project's own chats, wherever they stand: a child of its sessions
+		-- standing under a parent in another project counts in its own (and
+		-- the parent's header counts none of it). On a device inside it, or
+		-- a project inside a device, that device's. Those put by hand
+		-- (pinned, a section) are counted where they stand there. Others'
+		-- groups (a device, the list): the sessions standing in it.
+		local function owned(): { Session }
+			local cur = now()
+			local mine = if cur.project then index:get().by_project[cur.project] else nil
+			if mine == nil then
+				return sessions()
+			end
+			local put = placed_in(places:get())
+			local out: { Session } = {}
+			for _, s in mine.sessions do
+				if put[s.id] == nil and (cur.device == nil or cur.device == UNKNOWN or (s.device or UNKNOWN) == cur.device) then
+					table.insert(out, s)
+				end
+			end
+			return out
+		end
+		local function tally(kinds: { [string]: boolean }): number
+			local n = 0
+			for _, s in owned() do
+				if s.status and kinds[s.status] then
+					n += 1
+				end
+			end
+			return n
+		end
+		-- What waits on you, what failed, what finished unseen, what woke:
+		-- each a state's glyph and its number, there while it isn't none.
+		local function mark(kind: status.Kind, kinds: { [string]: boolean }): Node
+			local function n(): number
+				return tally(kinds)
+			end
+			return ui.show(function(): boolean
+				return n() > 0
+			end, ui.row {
+				class = "group-count",
+				shrink = 0,
+				items = "center",
+				gap = "$space.1",
+				tooltip = status.KINDS[kind].long,
+				label = status.KINDS[kind].long,
+				status.StatusIcon { kind = kind, size = 12 },
+				SessionRow.hint(function(): string
+					return tostring(n())
+				end),
+			})
+		end
+		local counts = ui.row {
+			shrink = 0,
+			items = "center",
+			gap = "$space.2",
+			mark("input", { input = true, approval = true }),
+			mark("failed", { failed = true, limited = true }),
+			mark("done", { done = true }),
+			mark("woke", { woke = true }),
+		}
 		-- (Its name as the group now has it: a project renamed.)
 		local function name(): string
 			local n = now().name
@@ -3821,7 +3970,7 @@ local places: State<Places> = props.places or ui.use_state({ pinned = pinned_ids
 			provide = if g.project then { project = g.project } else nil,
 			name = name,
 			hovered = hovered,
-			lead = g.tile(hidden, sessions),
+			lead = g.tile(hidden, if g.project then owned else sessions),
 			leads = g.shows_tile,
 			indent = if tree_of
 				then function(): number
@@ -3842,7 +3991,8 @@ local places: State<Places> = props.places or ui.use_state({ pinned = pinned_ids
 					then function(): boolean
 						return hovered:get()
 					end
-					else nil
+					else nil,
+				if g.project then counts else nil
 			),
 			on_click = function()
 				fold_set(group_fold(g.key), not open:peek())
@@ -3909,7 +4059,7 @@ local places: State<Places> = props.places or ui.use_state({ pinned = pinned_ids
 		local grows: { [string]: Anim } = {}
 		local going: { [string]: { it: Item, after: string? } } = {}
 		local pending: { [string]: number }? = nil
-		local GLIDES: { [string]: boolean } = { session = true, group = true, pager = true, empties = true }
+		local GLIDES: { [string]: boolean } = { session = true, group = true, pager = true, done = true, empties = true }
 		-- (Folded away, it takes each new shape at once: no row glides,
 		-- comes or goes where none can see it, every frame of its motion
 		-- laying out the list again.)
@@ -4497,6 +4647,36 @@ fn layer(input:LayerInput)->vec4<f32> {
 						words = SessionRow.pager_words(says),
 						on_click = function()
 							fold_set(more_fold(gkey), not all_shown())
+						end,
+					},
+					tree_now
+				)
+			elseif it.kind == "done" then
+				-- A parent's seen and idle children (Projects), folded behind
+				-- "N done": a click lists them, another folds them again. Quiet,
+				-- the last on its parent's trunk, as a pager is on a group's.
+				local pid = it.pid :: string
+				local function listed_now(): boolean
+					return expanded:get()[`done:{pid}`] == true
+				end
+				local says = function(): string
+					return locale.s("ds.sidebar.n_done", { n = now().n or 0 })
+				end
+				local tree_now = tree_at(true)
+				node = on_tree(
+					row {
+						name = says,
+						indent = function(): number
+							local t = tree_now()
+							return if t then gutter(t) else 0
+						end,
+						leads = function(): boolean
+							return details.harness:get()
+						end,
+						lead = SessionRow.pager_lead(listed_now),
+						words = SessionRow.pager_words(says),
+						on_click = function()
+							fold_set(done_fold(pid), not listed_now())
 						end,
 					},
 					tree_now

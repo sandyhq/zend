@@ -537,8 +537,10 @@ local projects = ui.computed(function(): { ds.SidebarProject }
 		-- alarm, unless it's asking for you or under way. Which shelf it's
 		-- on, and its place; asleep, its corner says when it wakes. Off, none
 		-- of it.)
+		-- (Both views: Projects wears the alarm and the countdown too, none
+		-- of Activity's shelves.)
 		local act = activity.on:get()
-		if act and c.woke and (status == nil or status == "done") then
+		if c.woke and (status == nil or status == "done") then
 			status = "woke"
 		end
 		if only and not only.statuses[status or "idle"] then
@@ -552,7 +554,8 @@ local projects = ui.computed(function(): { ds.SidebarProject }
 			id = c.id,
 			title = c.title,
 			status = status :: any,
-			time = if on_shelf == "asleep" and c.sleep_until then activity.wakes_in(c.sleep_until) else c.updated,
+			time = if c.sleep_until then activity.wakes_in(c.sleep_until) else c.updated,
+			asleep = if c.sleep_until then true else nil,
 			shelf = on_shelf,
 			rank = rank,
 			created = c.created,

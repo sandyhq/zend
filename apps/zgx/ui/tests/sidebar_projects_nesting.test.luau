@@ -11,12 +11,19 @@ local SIDE = "#shell-sidebar"
 local K = "screens/shell/sidebar.luau::"
 local ACTIVITY = "screens/shell/activity.luau::shell_sidebar_activity"
 
-local function open(...: string): any
+-- (`done_open`: the "N done" folds of the parents here opened, as the
+-- Projects view folds a parent's seen and idle children behind them: these
+-- tests are of where the children stand, tests/sidebar_projects_status of
+-- the fold.)
+local function launch(done_open: boolean, ...: string): any
 	local app = mount("sidebar_projects_nesting_fixture.luau")
 	app:resize(1200, 1000)
 	app:frames(30)
 	-- (Regular density: the rows' second lines.)
 	app:set_state(K .. "shell_sidebar_compact", false)
+	if done_open then
+		app:set_state(K .. "shell_sidebar_expanded", { ["done:a1"] = true })
+	end
 	app:frames(20)
 	for _, c in { ... } do
 		app:command(c)
@@ -24,6 +31,9 @@ local function open(...: string): any
 	end
 	app:frames(30)
 	return app
+end
+local function open(...: string): any
+	return launch(true, ...)
 end
 
 -- Every button the list shows, top to bottom: its label, where it stands
@@ -339,12 +349,11 @@ test("Projects view P2: the collapsed rail lists as today", function()
 end)
 
 test("Projects view classes: .session-title on every row, nested and after opening N done, in its session's context", function()
-	-- (The N done fold is the Projects view's next step's: its rows join
-	-- this test there. Here: every row, nested ones across projects too.)
-	local app = open("child_in_cosmos", "child_on_box", "child_loose")
-	-- (Atlas's three children fill its first five: Tidy the tests behind
-	-- Show 1 more, its row and class there once it's opened.)
-	local titles = { "Fix the build", "Sketch the API", "Probe the box", "Loose end", "Write the docs", "Ship the release", "Answer the review", "First in Cosmos" }
+	-- (Atlas's three children, seen and idle, are folded behind "3 done":
+	-- their rows and class there once it's opened, nested across projects
+	-- and devices; Tidy the tests behind Show 1 more, likewise.)
+	local app = launch(false, "child_in_cosmos", "child_on_box", "child_loose")
+	local titles = { "Fix the build", "Write the docs", "Tidy the tests", "Ship the release", "Answer the review", "First in Cosmos" }
 	local function each(list: { string })
 		for _, title in list do
 			expect(`{title}: {app:count(`{SIDE} >> role:button "{title}" >> .session-title`)}`).to_be(`{title}: 1`)
@@ -352,10 +361,33 @@ test("Projects view classes: .session-title on every row, nested and after openi
 		expect(app:count(`{SIDE} >> .session-title`)).to_be(#list)
 	end
 	each(titles)
+	expect(app:count(`{SIDE} >> role:button "Sketch the API" >> .session-title`)).to_be(0)
+	app:click(`{SIDE} >> role:button "3 done"`)
+	app:frames(50)
+	-- (Open, the three take Atlas's first five: Tidy the tests is behind
+	-- Show 1 more.)
+	table.remove(titles, 3)
+	for _, kid in { "Sketch the API", "Probe the box", "Loose end" } do
+		table.insert(titles, kid)
+	end
+	each(titles)
 	app:click(`{SIDE} >> role:button "Show 1 more"`)
 	app:frames(50)
 	table.insert(titles, "Tidy the tests")
 	each(titles)
+	expect(app:error()).to_be_nil()
+end)
+
+test("Projects view classes: .group-pager on a group paged past five", function()
+	local app = open("crowd_atlas_with_child")
+	-- Atlas pages past its first five: the pager is the group's own row,
+	-- saying how many it holds back, and is still the one as it moves on.
+	expect(app:count(`{SIDE} >> .group-pager`)).to_be(1)
+	expect(app:tree(`{SIDE} >> .group-pager`):find('button "Show 5 more"', 1, true) ~= nil).to_be(true)
+	app:click(`{SIDE} >> role:button "Show 5 more"`)
+	app:frames(50)
+	expect(app:count(`{SIDE} >> .group-pager`)).to_be(1)
+	expect(app:tree(`{SIDE} >> .group-pager`):find('button "Show less"', 1, true) ~= nil).to_be(true)
 	expect(app:error()).to_be_nil()
 end)
 
