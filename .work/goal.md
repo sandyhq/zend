@@ -93,6 +93,7 @@ How the checks run: on the build server through `infra/dev/on-server.sh` (commit
 ## Receipts
 
 - yes to the proposal at b7b2b3ac: owner, 2026-12-01: "Yes to these generations as planned: Projects view, Improve prompt, Suggest titles. P3: Yes, change it. feat/dev-runner into main before the rest: Yes, merge it once its self-tests pass. Push the branches to github.com/sandyhq/zend and open draft PRs: Yes. Forks of sessions hosted on another device (AI server): Yes. Live cache checks: Up to $0.50 per run. Suggest titles extras: Regenerate button, One retry on a malformed reply, Conflict notice when you renamed meanwhile."
+- yes to the change at 520a2d3d: owner, 2026-12-01: "yes"
 
 ## Where it stands
 
