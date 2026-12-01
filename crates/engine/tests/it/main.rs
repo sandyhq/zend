@@ -65,6 +65,7 @@ mod big_remote_chats;
 mod branch_naming;
 mod born_chat2_race;
 mod child_events;
+mod child_project_root;
 mod cloud_attachments;
 mod cloud_killed_turn;
 mod cloud_rpc;

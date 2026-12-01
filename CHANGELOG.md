@@ -2,6 +2,11 @@
 
 Changes of this fork (sandyhq/zend), newest first. Upstream changes are in the git history.
 
+## 2026-12-01
+
+### Changed
+- A child takes its parent's project (Projects view, P3): `create_chat` with a parent and no `project` creates the child in the parent's project and, without `cwd`, in that project's root folder, where it used to have no project and a scratch folder. An explicit `project` wins, an explicit `cwd` stays; a standalone chat, a Cloud chat and a `device` that doesn't hold the parent's project take none. The result says `projectInherited` (`crates/mcp/src/tools.rs`, `docs/mcp.md`).
+
 ## 2026-11-28
 
 ### Added

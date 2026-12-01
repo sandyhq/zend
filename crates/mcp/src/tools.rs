@@ -133,13 +133,13 @@ fn catalog() -> Vec<ToolDef> {
         },
         ToolDef {
             name: "create_chat",
-            description: "Create a child of your chat to delegate work to (kind subagent, the default when you speak from a chat or pass parent: listed under that chat's Subagents and in its transcript's subagent block), a side chat (kind side: only when the person should treat it as a side conversation of their own), a child session (kind session: a chat of its own under yours, with its own sidebar row and page, no copy of your transcript, kept when your chat is archived or deleted), or a standalone session (kind chat, no parent). Any connected provider works (see list_harnesses), whichever provider you run on. Delegation is one level deep: a chat that has a parent cannot create chats. With cloud, the chat runs on a Cloud machine of its own (Codex or Claude Code), from a Cloud chat or a project with a GitHub repository. Select a project and/or device; catalogs are validated on that host. Optionally send a first prompt, then end your turn: when the child's turn settles, Zend sends you a [Zend event: …] message with its outcome and last reply (notify_parent). For parallel delegation use create_chats.",
+            description: "Create a child of your chat to delegate work to (kind subagent, the default when you speak from a chat or pass parent: listed under that chat's Subagents and in its transcript's subagent block), a side chat (kind side: only when the person should treat it as a side conversation of their own), a child session (kind session: a chat of its own under yours, with its own sidebar row and page, no copy of your transcript, kept when your chat is archived or deleted), or a standalone session (kind chat, no parent). Any connected provider works (see list_harnesses), whichever provider you run on. Delegation is one level deep: a chat that has a parent cannot create chats. With cloud, the chat runs on a Cloud machine of its own (Codex or Claude Code), from a Cloud chat or a project with a GitHub repository. Select a project and/or device; catalogs are validated on that host. Without project, a child takes its parent's project (and, without cwd, that project's folder); an explicit project wins, and a standalone or Cloud chat, or a device that doesn't hold the parent's project, takes none. Optionally send a first prompt, then end your turn: when the child's turn settles, Zend sends you a [Zend event: …] message with its outcome and last reply (notify_parent). For parallel delegation use create_chats.",
             input_schema: json!({
                 "type": "object",
                 "properties": {
                     "kind": { "type": "string", "enum": ["subagent", "side", "session", "chat"], "description": "subagent (default with a parent or origin chat): delegated work, listed under the parent's Subagents. side: a side conversation for the person, needs a parent or origin. session: a child session, a chat of its own under the parent (own sidebar row and page, kept when the parent is archived or deleted), needs a parent or origin. chat: standalone, no parent allowed. Omitted: subagent with a parent/origin, chat otherwise." },
-                    "project": { "type": "string", "description": "Project id, path, or name. Belongs to a specific device; when device is supplied, search only there. Optional." },
-                    "device": { "type": "string", "description": "Host device (id or name). With project, it must own that project. Without either, use the local engine." },
+                    "project": { "type": "string", "description": "Project id, path, or name. Belongs to a specific device; when device is supplied, search only there. Optional. Without project, a child takes its parent's project (a standalone chat, a Cloud chat, or a device that doesn't hold the parent's project takes none)." },
+                    "device": { "type": "string", "description": "Host device (id or name). With project, it must own that project. Without a project, it must hold the parent's project for the child to take it; otherwise the chat has no project on that device. Without either, use the local engine." },
                     "parent": { "type": "string", "description": "Parent chat to record (id, prefix, or title). Defaults to the chat you are speaking from." },
                     "harness": { "type": "string", "description": "Harness id (see list_harnesses with the chosen device). Prefers a connected provider, claude-code first." },
                     "model": { "type": "string", "description": "Model id from list_models on the chosen device. Omit for the harness default." },
@@ -149,7 +149,7 @@ fn catalog() -> Vec<ToolDef> {
                     "plan": { "type": "boolean", "default": false, "description": "Plan mode: explore and propose a plan before changing anything. Only for harnesses with supportsPlan." },
                     "title": { "type": "string", "description": "Sidebar title. Otherwise the engine titles it from the first exchange." },
                     "branch": { "type": "string", "description": "Branch label to record on the chat." },
-                    "cwd": { "type": "string", "description": "Working directory override (an existing worktree path). Defaults to the project folder." },
+                    "cwd": { "type": "string", "description": "Working directory override (an existing worktree path). Defaults to the project folder (Without project, a child takes its parent's project, so the parent's project folder)." },
                     "cloud": { "type": "boolean", "default": false, "description": "Run on a Cloud machine of its own (cloning the project's GitHub repository) instead of the project's device. From a Cloud chat, the child clones the same repository; without cloud it shares this machine." },
                     "prompt": { "type": "string", "description": "First message to send right away." },
                     "notify_parent": { "type": "boolean", "description": "Send the parent a [Zend event: …] message each time this chat settles a turn (completed, errored, interrupted, or waiting for input). Default true for kind subagent and session, false for side and chat." },
@@ -220,7 +220,7 @@ fn catalog() -> Vec<ToolDef> {
         (
             "create_chats",
             "create_chat",
-            "Create multiple chats concurrently: subagents of your chat by default, or side chats, child sessions or standalone chats (kind per request, as create_chat). Put each chat's prompt in its request to start all work together. Prefer this for parallel delegation, including harnesses that execute tool calls sequentially. Each request has create_chat arguments; wait defaults to false: end your turn after launching, and each child's settled turn reaches you as a [Zend event: …] message. Results preserve request order and include per-request errors; successful requests are not rolled back.",
+            "Create multiple chats concurrently: subagents of your chat by default, or side chats, child sessions or standalone chats (kind per request, as create_chat). Put each chat's prompt in its request to start all work together. Prefer this for parallel delegation, including harnesses that execute tool calls sequentially. Each request has create_chat arguments (Without project, a child takes its parent's project (and, without cwd, that project's folder); an explicit project wins, and a standalone or Cloud chat, or a device that doesn't hold the parent's project, takes none.); wait defaults to false: end your turn after launching, and each child's settled turn reaches you as a [Zend event: …] message. Results preserve request order and include per-request errors; successful requests are not rolled back.",
         ),
         (
             "send_messages",
@@ -1303,6 +1303,7 @@ impl Tools {
                 sandbox_ceiling = config.sandbox;
             }
         }
+        let mut parent_space_id = None;
         if let Some(parent) = parent_chat_id.as_deref() {
             let parent = self.zend.resolve_chat(parent).await?;
             anyhow::ensure!(
@@ -1310,10 +1311,38 @@ impl Tools {
                 "{} is itself a delegated chat: only top-level chats have side chats.",
                 parent.title.as_deref().unwrap_or(&parent.id)
             );
+            parent_space_id = parent.space_id;
+        }
+        // Without a project argument, a child takes its parent's project: its
+        // device follows the project, and with no cwd it starts in the
+        // project's folder. An explicit project wins; a standalone chat (no
+        // parent), a Cloud chat and a device that doesn't hold the parent's
+        // project take none, as before.
+        let mut inherited_project = None;
+        if args.project.is_none()
+            && !args.cloud
+            && let Some(parent_space_id) = parent_space_id
+            && let Some(space) = self
+                .zend
+                .spaces()
+                .await?
+                .into_iter()
+                .find(|s| s.id == parent_space_id)
+        {
+            let device_ok = match args.device.as_deref().map(str::trim).filter(|d| !d.is_empty()) {
+                Some(key) => self.zend.resolve_device_id(Some(key)).await? == space.device_id,
+                None => true,
+            };
+            if device_ok {
+                inherited_project = Some(space.id);
+            }
         }
         let (space, device_id) = self
             .zend
-            .resolve_target(args.project.as_deref(), args.device.as_deref())
+            .resolve_target(
+                args.project.as_deref().or(inherited_project.as_deref()),
+                args.device.as_deref(),
+            )
             .await?;
         let harnesses = self.zend.harnesses_on(Some(&device_id)).await?;
         let harness = match args.harness.as_deref() {
@@ -1493,6 +1522,7 @@ impl Tools {
             "kind": kind,
             "deviceId": device_id,
             "project": space.as_ref().map(|s| json!({ "id": s.id, "name": s.display_name(), "path": s.path })),
+            "projectInherited": inherited_project.is_some(),
             "harness": harness,
             "model": args.model,
             "reasoning": reasoning,
@@ -2871,6 +2901,188 @@ mod tests {
             .await
             .unwrap_err();
         assert!(err.contains("no chat matches"), "{err}");
+    }
+
+    /// The createChat write of the world's last call.
+    fn last_create(world: &World) -> Value {
+        world
+            .writes
+            .lock()
+            .unwrap()
+            .iter()
+            .rev()
+            .find(|(_, w)| w["op"] == "createChat")
+            .expect("a createChat was written")
+            .1
+            .clone()
+    }
+
+    #[tokio::test]
+    async fn create_chat_inherits_parent_project() {
+        let remote_parent = json!({
+            "id": "chat-remote-6", "deviceId": "dev-remote", "title": "Remote parent",
+            "archived": false, "spaceId": "space-remote",
+            "createdAt": "2026-09-06T00:00:00Z"
+        });
+        let world = Arc::new(World {
+            extra_chats: vec![remote_parent],
+            ..Default::default()
+        });
+        let from_alpha = tools_from(&world, "chat-alpha-1");
+        for kind in ["session", "subagent", "side"] {
+            let created = from_alpha
+                .call("create_chat", json!({ "kind": kind }))
+                .await
+                .unwrap();
+            let row = last_create(&world);
+            assert_eq!(row["spaceId"], "space-1", "{kind}");
+            assert_eq!(row["deviceId"], "dev-local", "{kind}");
+            assert!(row.get("cwd").is_none(), "{kind}: the project's folder is the engine's default");
+            assert_eq!(created["project"]["id"], "space-1");
+            assert_eq!(created["project"]["path"], "/repo/comet");
+            assert_eq!(created["projectInherited"], true);
+            assert_eq!(created["deviceId"], "dev-local");
+        }
+        // The default parent is the calling chat; an explicit one by title
+        // also lends its project, and the project's device comes with it.
+        let created = from_alpha
+            .call("create_chat", json!({ "kind": "session", "parent": "Remote parent" }))
+            .await
+            .unwrap();
+        let row = last_create(&world);
+        assert_eq!(row["spaceId"], "space-remote");
+        assert_eq!(row["deviceId"], "dev-remote");
+        assert_eq!(row["parentChatId"], "chat-remote-6");
+        assert_eq!(created["deviceId"], "dev-remote");
+        assert_eq!(created["project"]["id"], "space-remote");
+        // A device that holds the parent's project is no obstacle.
+        from_alpha
+            .call("create_chat", json!({ "kind": "session", "device": "Laptop" }))
+            .await
+            .unwrap();
+        assert_eq!(last_create(&world)["spaceId"], "space-1");
+        // A batch request takes it too.
+        let batch = from_alpha
+            .call("create_chats", json!({ "requests": [{ "kind": "session" }] }))
+            .await
+            .unwrap();
+        assert_eq!(batch["results"][0]["result"]["project"]["id"], "space-1");
+        assert_eq!(last_create(&world)["spaceId"], "space-1");
+    }
+
+    #[tokio::test]
+    async fn create_chat_explicit_project_wins() {
+        let world = Arc::new(World::default());
+        let from_alpha = tools_from(&world, "chat-alpha-1");
+        let created = from_alpha
+            .call("create_chat", json!({ "kind": "session", "project": "space-remote" }))
+            .await
+            .unwrap();
+        let row = last_create(&world);
+        assert_eq!(row["spaceId"], "space-remote");
+        assert_eq!(row["deviceId"], "dev-remote");
+        assert_eq!(created["projectInherited"], false);
+        assert_eq!(created["project"]["id"], "space-remote");
+        // An explicit cwd stays the folder, in the inherited project too.
+        from_alpha
+            .call("create_chat", json!({ "kind": "session", "cwd": "/repo/comet-wt" }))
+            .await
+            .unwrap();
+        let row = last_create(&world);
+        assert_eq!(row["spaceId"], "space-1");
+        assert_eq!(row["cwd"], "/repo/comet-wt");
+    }
+
+    #[tokio::test]
+    async fn create_chat_standalone_inherits_nothing() {
+        let world = Arc::new(World::default());
+        // kind chat: no parent, even from inside a chat with a project.
+        let created = tools_from(&world, "chat-alpha-1")
+            .call("create_chat", json!({ "kind": "chat" }))
+            .await
+            .unwrap();
+        let row = last_create(&world);
+        assert!(row.get("spaceId").is_none());
+        assert!(row.get("parentChatId").is_none());
+        assert!(created["project"].is_null());
+        assert_eq!(created["projectInherited"], false);
+        // From outside any chat there is no parent to take a project from.
+        let created = tools(world.clone(), Origin::default())
+            .call("create_chat", json!({}))
+            .await
+            .unwrap();
+        assert!(last_create(&world).get("spaceId").is_none());
+        assert!(created["project"].is_null());
+    }
+
+    #[tokio::test]
+    async fn create_chat_device_elsewhere_inherits_nothing() {
+        let world = Arc::new(World::default());
+        // Alpha's project lives on the laptop; the Worker doesn't hold it.
+        for device in ["Worker", "dev-remote"] {
+            let created = tools_from(&world, "chat-alpha-1")
+                .call("create_chat", json!({ "kind": "session", "device": device }))
+                .await
+                .unwrap();
+            let row = last_create(&world);
+            assert!(row.get("spaceId").is_none(), "{device}");
+            assert_eq!(row["deviceId"], "dev-remote");
+            assert_eq!(row["parentChatId"], "chat-alpha-1");
+            assert!(created["project"].is_null());
+            assert_eq!(created["projectInherited"], false);
+        }
+    }
+
+    #[tokio::test]
+    async fn create_chat_cloud_keeps_todays_project() {
+        let world = Arc::new(World::default());
+        let from_alpha = tools_from(&world, "chat-alpha-1");
+        let created = from_alpha
+            .call("create_chat", json!({ "kind": "session", "cloud": true }))
+            .await
+            .unwrap();
+        let row = last_create(&world);
+        assert!(row.get("spaceId").is_none());
+        assert_eq!(row["cloud"], true);
+        assert!(created["project"].is_null());
+        // An explicit project still goes to Cloud as before.
+        from_alpha
+            .call("create_chat", json!({ "kind": "session", "cloud": true, "project": "space-1" }))
+            .await
+            .unwrap();
+        assert_eq!(last_create(&world)["spaceId"], "space-1");
+    }
+
+    #[tokio::test]
+    async fn create_chat_inherited_without_cwd_starts_in_project_root() {
+        let world = Arc::new(World::default());
+        tools_from(&world, "chat-alpha-1")
+            .call("create_chat", json!({ "kind": "session", "prompt": "go" }))
+            .await
+            .unwrap();
+        let writes = world.writes.lock().unwrap();
+        let create = writes.iter().find(|(_, w)| w["op"] == "createChat").unwrap();
+        // The row names no folder (not a scratch one): the project's is the default.
+        assert_eq!(create.1["spaceId"], "space-1");
+        assert!(create.1.get("cwd").is_none());
+        // The first queued run starts in the project's root.
+        let run = writes.iter().find(|(m, _)| m == methods::QUEUE_COMMAND).unwrap();
+        assert_eq!(run.1["command"]["request"]["cwd"], "/repo/comet");
+    }
+
+    #[test]
+    fn create_chat_inherit_described() {
+        let rule = "Without project, a child takes its parent's project";
+        let defs = catalog();
+        let create = defs.iter().find(|d| d.name == "create_chat").unwrap();
+        assert!(create.description.contains(rule), "{}", create.description);
+        let props = &create.input_schema["properties"];
+        for field in ["project", "device", "cwd"] {
+            let text = props[field]["description"].as_str().unwrap();
+            assert!(text.contains("parent's project"), "{field}: {text}");
+        }
+        let batch = defs.iter().find(|d| d.name == "create_chats").unwrap();
+        assert!(batch.description.contains(rule), "{}", batch.description);
     }
 
     #[tokio::test]
