@@ -457,13 +457,25 @@ function M.where(project: string?, device: string?, by: any): string?
 	end
 	return p or d
 end
--- Regular's second line: where it runs (`location` shown), then its branch
--- (`branch_shown`).
-function M.detail(project: string?, device: string?, branch: string?, by: any, location: boolean, branch_shown: boolean): string
+-- Regular's second line: where it runs (`location` shown), then the folder
+-- it works in when that isn't its project's (`folder`, the Projects view's;
+-- a location too), then its branch (`branch_shown`).
+function M.detail(
+	project: string?,
+	device: string?,
+	branch: string?,
+	by: any,
+	location: boolean,
+	branch_shown: boolean,
+	folder: string?
+): string
 	local parts: { string } = {}
 	local where = M.where(project, device, by)
 	if where and location then
 		table.insert(parts, where)
+	end
+	if folder and folder ~= "" and location then
+		table.insert(parts, folder)
 	end
 	if branch and branch_shown then
 		table.insert(parts, branch)

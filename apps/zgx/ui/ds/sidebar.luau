@@ -78,6 +78,9 @@ export type Session = {
 	-- Regular's second line: where it runs and on what.
 	device: string?,
 	branch: string?,
+	-- The Projects view's: the last segment of the folder it works in, when
+	-- that isn't its own project's folder (a worktree's); nil otherwise.
+	folder: string?,
 	-- Subagents and side chats working under it (Zend's "● N" pill beside
 	-- its corner).
 	subagents: number?,
@@ -807,8 +810,21 @@ local places: State<Places> = props.places or ui.use_state({ pinned = pinned_ids
 	end
 	local function detail(s: Session, by: Organize, flat_only: boolean?): string
 		local named = parent_line(s, flat_only)
+		-- (Projects, not a rail's flyout: the folder it works in where that
+		-- isn't its project's, and its branch, beside "Child of …".)
+		local folder = if act_now() or flat_only or not details.location:get() then nil else s.folder
 		if named then
-			return named
+			if act_now() or flat_only then
+				return named
+			end
+			local parts: { string } = { named }
+			if folder then
+				table.insert(parts, folder)
+			end
+			if s.branch and details.branch:get() then
+				table.insert(parts, s.branch)
+			end
+			return table.concat(parts, " · ")
 		end
 		local p = project_of(s.id)
 		-- (Under a parent elsewhere: its own project or device named, as the
@@ -829,7 +845,7 @@ local places: State<Places> = props.places or ui.use_state({ pinned = pinned_ids
 		-- (One device in the list: no row names it, nor does a group.
 		-- Activity's rows do: one list.)
 		local device = if not act_now() and index:get().one_device then nil else s.device
-		return SessionRow.detail(named_project, device, s.branch, row_by, details.location:get(), details.branch:get())
+		return SessionRow.detail(named_project, device, s.branch, row_by, details.location:get(), details.branch:get(), folder)
 	end
 	-- A session's height: regular, two lines while it has a second to show.
 	local function session_h(s: Session, by: Organize, flat_only: boolean?): number
