@@ -1896,6 +1896,9 @@ local function Composer(): Node
 						end
 					end,
 				}),
+				-- What plugins put above the pill (a strip over the draft: its
+				-- own column, so it sits above, not beside).
+				ui.slot("zend.composer.above", { w_full = true }),
 				ui.show(function(): boolean
 					return not route.needs_project:get() and route.current:get().name ~= "plugin"
 				end, composer()),

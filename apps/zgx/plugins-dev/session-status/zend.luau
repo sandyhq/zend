@@ -70,6 +70,12 @@
 --       what arrives: { from = { id, name }, data, at }      ("devices")
 --   zend.open(route)    "home", { session = id }, { settings = page } ("navigate")
 --   zend.compose(text)  text into the message box, for you to send   ("compose")
+--   zend.draft()        the message box's text in the chat shown, as a
+--                        string; reactive in a build                    ("draft")
+--   zend.compose_replace(text)
+--                        the whole draft replaced, as one edit in the box
+--                        (one Ctrl+Z brings the old text back); at most
+--                        20,000 bytes, a longer text is refused         ("draft")
 --   zend.compose_comment { file, line, note, to?, side?, snippet?, key?, session? }
 --                        a review comment chip on a session's draft, sent as
 --                        Zend's review comments block (file:line, the note,
@@ -1390,6 +1396,20 @@ local function build(id: string)
 
 	function M.compose(text: string)
 		ui.invoke("zend.compose.insert", text)
+	end
+
+	-- The draft in the message box of the chat shown ("draft"): its text,
+	-- as the person has typed it; in a build it changes as they type.
+	-- (Made as it's read: a plugin without "draft" has no such key.)
+	function M.draft(): string
+		return ui.shared("zend.draft", ""):get() or ""
+	end
+
+	-- The whole draft replaced by `text` ("draft"), at most 20,000 bytes: as
+	-- one edit of the box, so Ctrl+Z gives back what was there. Nothing is
+	-- sent; the person does that.
+	function M.compose_replace(text: string)
+		ui.invoke("zend.compose.replace", text)
 	end
 
 	-- A show_visual script drawn as a chat draws an agent's (zend): its

@@ -213,8 +213,9 @@ files_api.search = function(): any
 end
 local chat_store = store :: any
 for name, f in chat_store do
-	-- (A sent prompt's id is the store's own: its row is keyed by it.)
-	if type(f) == "function" and name ~= "new_id" then
+	-- (A sent prompt's id is the store's own: its row is keyed by it. `replace`
+	-- is only the draft's, which the composer here is real for.)
+	if type(f) == "function" and name ~= "new_id" and name ~= "replace" then
 		chat_store[name] = function() end
 	end
 end

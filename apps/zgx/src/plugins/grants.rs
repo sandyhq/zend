@@ -35,6 +35,8 @@ pub const SHARED_READ: &[(&str, Option<&str>)] = &[
     // The session page's session, as an id (what a record is found by).
     ("zend.page_session", None),
     ("zend.profile_id", Some("zend.profile")),
+    // The message box's draft in the chat shown ("draft"): its text.
+    ("zend.draft", Some("zend.draft")),
     ("zend.session", Some("zend.sessions")),
     ("zend.project", Some("zend.sessions")),
     ("zend.device", Some("zend.devices")),
@@ -70,6 +72,7 @@ const SIDEBAR: &[&str] = &["#sidebar", "#shell-sidebar", ".session-row", "hook:s
 pub const ACTIONS: &[(&str, &str)] = &[
     ("zend.open", "zend.navigate"),
     ("zend.compose.insert", "zend.compose"),
+    ("zend.compose.replace", "zend.draft"),
 ];
 
 /// Screens no plugin may replace, whatever it was allowed: allowing
@@ -298,6 +301,7 @@ pub fn capabilities_on(android: bool, id: &str, permissions: &[String], change: 
             "pages.add" => out.push(Capability::OverrideElement(page_selector(id))),
             "navigate" => out.push(named("zend.navigate")),
             "compose" => out.push(named("zend.compose")),
+            "draft" => out.push(named("zend.draft")),
             "devices" => out.push(named("zend.devices")),
             "network" => out.push(Capability::Fetch),
             "clipboard" => out.push(Capability::Clipboard),
@@ -307,6 +311,9 @@ pub fn capabilities_on(android: bool, id: &str, permissions: &[String], change: 
             // The engine's: tools reach agents through Zend's MCP server,
             // a native server runs beside agents.
             "tools" | "native" => {}
+            // Rewriting text with a chat's context: the engine's (`plugin.<id>.agents`
+            // checks it on each ask).
+            "prompts.improve" => {}
             _ => {}
         }
     }

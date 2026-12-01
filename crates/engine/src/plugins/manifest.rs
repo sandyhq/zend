@@ -28,6 +28,9 @@ pub const KNOWN_PERMISSIONS: &[&str] = &[
     "notifications",
     "navigate",
     "compose",
+    // Reading the message box's draft and rewriting it (`zend.draft()`,
+    // `zend.compose_replace(text)`).
+    "draft",
     "network",
     "clipboard",
     "files",

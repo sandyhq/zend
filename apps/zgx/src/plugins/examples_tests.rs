@@ -4275,3 +4275,146 @@ fn sdk_copies_match_canonical() {
     assert!(seen >= 14, "expected the SDK in every builtin and example, found {seen}");
     assert!(stale.is_empty(), "stale SDK copies (re-copy plugins-sdk/zend.luau): {stale:?}");
 }
+
+// --- Rewriting the draft ("draft": `zend.draft()`, `zend.compose_replace`) ---
+
+/// A plugin that shows the draft it reads and has a button that rewrites it,
+/// above the composer; allowed `permissions`.
+fn replacer(permissions: &[&str]) -> (tempfile::TempDir, Item) {
+    own_plugin(
+        "replacer",
+        permissions,
+        r##"
+local zend = require("./zend")("replacer")
+zend.place {
+    at = "slot:zend.composer.above",
+    after = function(): Node
+        return ui.column {
+            id = "replacer",
+            ui.text {
+                id = "replacer-seen",
+                function(): string
+                    local ok, text = pcall(zend.draft)
+                    return if ok then `read:{text}` else "refused"
+                end,
+            },
+            ui.button {
+                id = "replacer-go",
+                on_click = function()
+                    zend.compose_replace("Better words")
+                end,
+                "Replace",
+            },
+        }
+    end,
+}
+"##,
+    )
+}
+
+/// The shell with the Plugins screen on and `items` loaded, the host's
+/// `zend.compose.replace` played as the bridge plays it (a request for
+/// screens/plugins to run), a chat open and its message box focused.
+fn shell_drafting(items: Vec<Item>) -> TestApp {
+    let path = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("ui/shell_fixture.luau");
+    let mut app = TestApp::new(move |runtime| {
+        let host = super::lend_design_system(ScriptHost::new(runtime, path.clone()), &path);
+        host.shared("zgx.window.size", zgx_script::window_size_value(1200., 800.));
+        offline(&host);
+        host.action("zend.open", |_| {});
+        host.action("close", |_| {});
+        {
+            let requests = host.shared("plugins.request", json_value(&json!([])));
+            let seq = std::rc::Rc::new(std::cell::Cell::new(0u64));
+            host.action("zend.compose.replace", move |v: zgx_script::Value| {
+                let asked: serde_json::Value = serde_json::from_str(&v.to_json()).unwrap_or_default();
+                let Some(words) = asked.as_str().filter(|w| w.len() <= 20_000) else { return };
+                seq.set(seq.get() + 1);
+                let mut list: Vec<serde_json::Value> =
+                    serde_json::from_str(&requests.signal().with_untracked(zgx_script::Value::clone).to_json()).unwrap_or_default();
+                list.push(json!({ "seq": seq.get(), "kind": "compose_replace", "title": "", "value": words }));
+                requests.set(json_value(&json!(list)));
+            });
+        }
+        expose_surface(&host);
+        let mut plugins = Vec::new();
+        for item in &items {
+            let id = item.id().to_string();
+            expose_own(&host, &id);
+            super::locales::publish(&host, &id, Path::new(item.json["snapshot"].as_str().unwrap()));
+            for name in ["result", "ack", "menus", "toast", "problem", "open_tab", "add_page", "github_watch", "open_url", "setting_status", "cost", "store_set"] {
+                host.action(format!("plugin.{id}.{name}"), |_| {});
+            }
+            plugins.extend(item.plugin());
+        }
+        host.set_plugins(plugins);
+        host
+    });
+    app.ui.scene.borrow_mut().resize(1200., 800.);
+    app.frames(30);
+    // (The app's part: the Plugins screen, which does what plugins ask.)
+    app.host.set_state("shell_fixture.plugins", json_value(&json!(true))).unwrap();
+    app.frames(5);
+    app.click("#shell-sidebar >> role:button \"Fix the build\"");
+    assert!(app.wait_until(|app| app.find("#chat-composer >> role:textbox").is_some()), "{}", app.tree());
+    app.click("#chat-composer >> role:textbox");
+    app.frames(5);
+    app
+}
+
+#[test]
+fn compose_replace_reads_and_replaces() {
+    let (_dir, item) = replacer(&["ui.add", "draft"]);
+    let mut app = shell_drafting(vec![item]);
+    assert_eq!(app.error(), None, "{}", app.tree());
+    assert!(app.wait_until(|app| app.find("#replacer-go").is_some()), "the plugin's node above the composer: {}", app.tree());
+    assert_eq!(app.text("#replacer-seen"), "read:", "an empty draft");
+
+    // It reads what's typed, as it's typed.
+    app.type_text("#chat-composer >> role:textbox", "first draft");
+    app.frames(10);
+    assert_eq!(app.text("#replacer-seen"), "read:first draft");
+
+    // It replaces the whole draft; the box and what it reads follow.
+    app.click("#replacer-go");
+    app.frames(10);
+    assert!(app.tree().contains(r#"="Better words""#), "the box holds the new words: {}", app.tree());
+    assert_eq!(app.text("#replacer-seen"), "read:Better words");
+    assert_eq!(app.error(), None);
+}
+
+#[test]
+fn compose_replace_denied_without_draft() {
+    let (_dir, item) = replacer(&["ui.add"]);
+    let mut app = shell_drafting(vec![item]);
+    assert!(app.wait_until(|app| app.find("#replacer-go").is_some()), "{}", app.tree());
+    app.type_text("#chat-composer >> role:textbox", "first draft");
+    app.frames(10);
+    // It can't read the draft...
+    assert!(!app.text("#replacer-seen").contains("first draft"), "{}", app.text("#replacer-seen"));
+    // ...and can't replace it.
+    app.click("#replacer-go");
+    app.frames(10);
+    let tree = app.tree();
+    assert!(tree.contains(r#"="first draft""#), "the draft is as it was: {tree}");
+    assert!(!tree.contains("Better words"), "{tree}");
+}
+
+#[test]
+fn compose_replace_one_undo_step() {
+    let (_dir, item) = replacer(&["ui.add", "draft"]);
+    let mut app = shell_drafting(vec![item]);
+    assert!(app.wait_until(|app| app.find("#replacer-go").is_some()), "{}", app.tree());
+    app.type_text("#chat-composer >> role:textbox", "first draft");
+    app.frames(10);
+    // The plugin's button took the keys; its replace hands them back.
+    app.click("#replacer-go");
+    app.frames(10);
+    assert!(app.tree().contains(r#"="Better words""#), "{}", app.tree());
+    // One undo: the whole old draft, not a piece of the replacement.
+    app.keys("ctrl+z");
+    app.frames(10);
+    assert!(app.tree().contains(r#"="first draft""#), "one Ctrl+Z, the text before the replace: {}", app.tree());
+    assert_eq!(app.text("#replacer-seen"), "read:first draft");
+    assert_eq!(app.error(), None);
+}

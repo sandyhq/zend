@@ -3674,6 +3674,14 @@
           "title": "Put text in the message box",
           "detail": "You still send it."
         },
+        "draft": {
+          "title": "Read and rewrite your message box",
+          "detail": "It sees what you've written before you send it, and can replace it. Undo brings it back."
+        },
+        "prompts_improve": {
+          "title": "Rewrite text with a chat's context",
+          "detail": "It runs a copy of one of your chats' agents on text it gives, using that chat's history and your usage. Nothing is added to the chat."
+        },
         "network": {
           "title": "Connect to the internet",
           "title_any": "Connect to any site on the internet",

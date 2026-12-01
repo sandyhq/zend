@@ -304,6 +304,12 @@ local function asked(item: any, permission: string): Line
 		return line(false, "map-arrow-right", "plugins.words.permission.navigate.title")
 	elseif permission == "compose" then
 		return line(false, "chat-round-line", "plugins.words.permission.compose.title", "plugins.words.permission.compose.detail")
+	elseif permission == "draft" then
+		-- (What you've written, read and rewritten: always asked, said so.)
+		return line(true, "pen", "plugins.words.permission.draft.title", "plugins.words.permission.draft.detail")
+	elseif permission == "prompts.improve" then
+		-- (Runs a model on a chat's context: spends usage, always asked.)
+		return line(true, "chat-round-line", "plugins.words.permission.prompts_improve.title", "plugins.words.permission.prompts_improve.detail")
 	elseif permission == "network" then
 		-- The places it names (any site, with "*"), those on this device or
 		-- your network said so, and risky then.
