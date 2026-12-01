@@ -139,7 +139,7 @@ fn dictation_hold_delivers_only_what_it_got() {
         // What the host's `cancel { delivered = true }` does once the
         // draft has them.
         let serial = s.serial;
-        s.inserted(serial, None);
+        s.inserted(serial, None, None);
         assert_eq!(*h.delivered.borrow(), [Some(vec![0])], "{words:?}: segment 1's words never reached the draft");
     }
 }
@@ -214,6 +214,34 @@ fn dictation_locked_publishes_each_text_kept_waits_for_retry() {
     assert_eq!(s.take_texts().unwrap()["items"][1], json!({"index":1, "text":"two"}));
     assert_eq!(s.state["phase"], "done");
     assert!(s.session.is_none());
+}
+#[test]
+fn dictation_locked_last_words_with_done_are_counted_and_only_used_ones_delivered() {
+    let (mut s, h) = service(true);
+    let _ = s.take_texts();
+    h.events.borrow_mut().extend([text(0, "one")]);
+    s.poll();
+    assert_eq!(s.state["texts"], 1);
+    s.stop();
+    // The last segment's words come with the settling, in one poll.
+    h.events.borrow_mut().extend([
+        text(1, "two"),
+        Event::Ended { reason: EndReason::Stopped, frames: 2 },
+        Event::Settled { kept: 0 },
+    ]);
+    s.poll();
+    assert_eq!(s.state["phase"], "done");
+    assert_eq!(s.state["texts"], 2, "done says how many texts the composer must use");
+    assert_eq!(s.take_texts().unwrap()["items"].as_array().unwrap().len(), 2);
+    let serial = s.serial;
+    // A composer that ended before the last words: only what it used.
+    s.inserted(serial, None, Some(1));
+    assert_eq!(*h.delivered.borrow(), [Some(vec![0])]);
+    // Without a count, a locked recording's end marks nothing more.
+    s.inserted(serial, None, None);
+    assert_eq!(h.delivered.borrow().len(), 1);
+    s.inserted(serial, None, Some(9));
+    assert_eq!(h.delivered.borrow()[1], Some(vec![0, 1]));
 }
 #[test]
 fn dictation_lock_hands_over_what_was_heard_while_held() {

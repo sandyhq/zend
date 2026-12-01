@@ -1008,3 +1008,27 @@ fn dictation_locked_recording_last_words_after_the_stop_land_in_the_draft() {
     assert_eq!(a.error(), None);
 }
 
+
+#[test]
+fn dictation_locked_last_words_after_done_still_land_then_it_settles() {
+    // The state says done (with how many texts) before the texts signal
+    // brings the last words: the composer waits for them.
+    let (mut a, heard) = at("dictation_fixture.luau", true);
+    a.click("role:textbox \"Message\"");
+    a.frames(2);
+    tap(&mut a);
+    assert!(a.wait_until(|_| ops(&heard, "lock") == 1));
+    // (As the host has it from the start: this recording's texts, none yet.)
+    texts(&a, 1, &[]);
+    let done = json!({"phase":"done", "serial":1, "locked":true, "ended":"stopped", "texts":1});
+    a.host.shared("dictation", Value::Nil).set(Value::from_json(&done.to_string()).unwrap());
+    a.frames(10);
+    let delivered = |heard: &Heard| heard.borrow().iter().filter(|o| o["op"] == "cancel" && o["delivered"] == true).cloned().collect::<Vec<Json>>();
+    assert_eq!(delivered(&heard), Vec::<Json>::new(), "delivered before its last words were in the draft");
+    texts(&a, 1, &[(0, "last words")]);
+    assert_eq!(draft(&mut a), "Voice Recording: last words");
+    assert!(a.wait_until(|_| !delivered(&heard).is_empty()), "{:?}", heard.borrow());
+    assert_eq!(delivered(&heard)[0]["used"], 1);
+    assert_eq!(ops(&heard, "inserted"), 1);
+    assert_eq!(a.error(), None);
+}
