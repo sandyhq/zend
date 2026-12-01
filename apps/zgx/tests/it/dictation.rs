@@ -124,7 +124,7 @@ fn dictation_replaces_unicode_selection_as_one_undo_step() {
     a.frames(2);
     command(&mut a, "begin");
     command(&mut a, "final");
-    assert_eq!(state(&a, "dictation_draft"), "hola 你好 🌎");
+    assert_eq!(state(&a, "dictation_draft"), "Voice Recording: hola 你好 🌎");
     a.keys("cmd+z");
     a.frames(5);
     assert_eq!(state(&a, "dictation_draft"), "hola mundo");
@@ -158,7 +158,7 @@ fn dictation_send_waits_for_final_and_empty_speech_never_sends() {
     command(&mut a, "final");
     assert_eq!(
         state(&a, "dictation_sent"),
-        "你好 🌎",
+        "Voice Recording: 你好 🌎",
         "states: {:?} tree: {}",
         a.host.states(),
         a.tree()
@@ -186,7 +186,7 @@ fn dictation_write_fails_puts_the_words_in_the_draft_and_does_not_send() {
     command(&mut a, "final_failed");
     a.frames(5);
     assert_eq!(state(&a, "dictation_sent"), "", "a failed recording is not sent");
-    assert_eq!(state(&a, "dictation_draft"), "partial words");
+    assert_eq!(state(&a, "dictation_draft"), "Voice Recording: partial words");
     assert!(a.texts().iter().any(|t| t.contains("No space left on device")), "the error is shown: {:?}", a.texts());
     let cancels: Vec<Json> = heard.borrow().iter().filter(|o| o["op"] == "cancel").cloned().collect();
     assert!(cancels.iter().all(|c| c["discard"] != true), "its journal stays: {cancels:?}");
@@ -205,7 +205,7 @@ fn dictation_write_fails_puts_the_words_in_the_draft_and_does_not_send() {
     a.host.shared("dictation", Value::Nil).set(Value::from_json(&failed.to_string()).unwrap());
     a.frames(10);
     assert_eq!(state(&a, "dictation_sent"), "", "a failed locked recording is not sent");
-    assert_eq!(draft(&mut a), "one");
+    assert_eq!(draft(&mut a), "Voice Recording: one");
     assert!(a.texts().iter().any(|t| t.contains("Input/output error")), "the error is shown: {:?}", a.texts());
     assert_eq!(a.error(), None);
 }
@@ -235,7 +235,7 @@ fn dictation_send_button_preserves_the_draft_until_finalization() {
     assert_eq!(state(&a, "dictation_sent"), "");
     assert_eq!(state(&a, "dictation_draft"), "draft ");
     command(&mut a, "final");
-    assert_eq!(state(&a, "dictation_sent"), "draft 你好 🌎");
+    assert_eq!(state(&a, "dictation_sent"), "Voice Recording: draft 你好 🌎");
 }
 
 #[test]
@@ -269,7 +269,7 @@ fn dictation_can_finalize_a_queue_send_while_the_agent_is_running() {
     a.keys("Enter");
     a.frames(3);
     command(&mut a, "final");
-    assert_eq!(state(&a, "dictation_sent"), "你好 🌎");
+    assert_eq!(state(&a, "dictation_sent"), "Voice Recording: 你好 🌎");
 }
 
 #[test]
@@ -479,26 +479,26 @@ fn dictation_blur_keeps_a_locked_recording_and_segments_land_in_order_as_undo_st
     a.frames(5);
     assert_eq!(ops(&heard, "cancel") + ops(&heard, "stop"), 0, "blur ends a locked recording");
     texts(&a, 1, &[(0, "one")]);
-    assert_eq!(draft(&mut a), "start one end");
+    assert_eq!(draft(&mut a), "Voice Recording: start one end");
     // The person writes on at the end; the dictation point stays.
     a.click("role:textbox \"Message\"");
     let editor = a.ui.focused_editor().unwrap();
-    editor.set_selection(13, 13);
+    editor.set_selection(30, 30);
     editor.paste(" more");
-    assert_eq!(draft(&mut a), "start one end more");
+    assert_eq!(draft(&mut a), "Voice Recording: start one end more");
     texts(&a, 1, &[(0, "one"), (1, "two")]);
-    assert_eq!(draft(&mut a), "start one two end more");
+    assert_eq!(draft(&mut a), "Voice Recording: start one two end more");
     // Out of order: each after the one before it.
     texts(&a, 1, &[(0, "one"), (1, "two"), (3, "four")]);
     texts(&a, 1, &[(0, "one"), (1, "two"), (3, "four"), (2, "three")]);
-    assert_eq!(draft(&mut a), "start one two three four end more");
+    assert_eq!(draft(&mut a), "Voice Recording: start one two three four end more");
     assert_eq!(ops(&heard, "inserted"), 4);
     // Each segment its own undo step.
     a.click("role:textbox \"Message\"");
     a.keys("cmd+z");
-    assert_eq!(draft(&mut a), "start one two four end more");
+    assert_eq!(draft(&mut a), "Voice Recording: start one two four end more");
     a.keys("cmd+z");
-    assert_eq!(draft(&mut a), "start one two end more");
+    assert_eq!(draft(&mut a), "Voice Recording: start one two end more");
     assert_eq!(a.error(), None);
 }
 
@@ -516,7 +516,7 @@ fn dictation_an_unfinished_recording_is_offered_at_the_next_start() {
     assert!(a.wait_until(|_| ops(&heard, "recover") == 1));
     assert_eq!(heard.borrow().iter().find(|o| o["op"] == "recover").unwrap()["id"], "r1");
     texts(&a, 2, &[(0, "kept words")]);
-    assert_eq!(draft(&mut a), "draft kept words");
+    assert_eq!(draft(&mut a), "Voice Recording: draft kept words");
     // Discard: its journal goes.
     let (mut a, heard) = at_with("dictation_fixture.luau", Play { installed: true, recover: true, ..Play::default() });
     a.click("role:textbox \"Message\"");
@@ -583,6 +583,11 @@ fn real(root: &std::path::Path) -> (TestApp, Rc<zend_zgx::dictation::Dictation>)
 }
 /// With words false, nothing transcribes (offline, no local model).
 fn real_with(root: &std::path::Path, words: bool) -> (TestApp, Rc<zend_zgx::dictation::Dictation>) {
+    real_mic(root, words, std::time::Duration::ZERO)
+}
+/// With a microphone that takes `opens` to open (cpal on PipeWire can take
+/// hundreds of milliseconds before its stream runs).
+fn real_mic(root: &std::path::Path, words: bool, opens: std::time::Duration) -> (TestApp, Rc<zend_zgx::dictation::Dictation>) {
     let mut app = TestApp::new(|r| ScriptHost::new(r, PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("ui/dictation_fixture.luau")));
     let (samples, rate) = speech();
     let parts = zend_zgx::dictation::Parts {
@@ -590,6 +595,7 @@ fn real_with(root: &std::path::Path, words: bool) -> (TestApp, Rc<zend_zgx::dict
         root: Some(root.join("journals")),
         installed: |_| true,
         microphone: Box::new(move |_| {
+            std::thread::sleep(opens);
             let mic = zend_zgx::dictation::test_mic::WavMic::new(samples.clone(), rate).fast(None);
             Ok(Box::new(mic) as Box<dyn zend_voice::recorder::Source>)
         }),
@@ -686,7 +692,7 @@ fn dictation_a_long_recording_warns_at_25_minutes_and_stops_at_30() {
     // Every segment in the draft, in order; then the journal is delivered:
     // kept for retention, not offered again.
     let text = draft(&mut a);
-    let words: Vec<&str> = text.split_whitespace().collect();
+    let words: Vec<&str> = text.strip_prefix("Voice Recording: ").unwrap_or_else(|| panic!("the prefix: {text}")).split_whitespace().collect();
     assert!(words.len() > 30, "{text}");
     eprintln!("dictation long: {} segments, phases{}", words.len(), state(&a, "dictation_log"));
     let expected: Vec<String> = (0..words.len()).map(|i| format!("w{i}")).collect();
@@ -742,7 +748,7 @@ fn dictation_a_locked_recording_keeps_its_journal_for_retention_after_insert() {
     tap(&mut a); // stops it
     assert!(drive(&mut a, &me, 60, |a| state(a, "dictation_log").contains(":done")), "phases{}", state(&a, "dictation_log"));
     let text = draft(&mut a);
-    let words: Vec<&str> = text.split_whitespace().collect();
+    let words: Vec<&str> = text.strip_prefix("Voice Recording: ").unwrap_or_else(|| panic!("the prefix: {text}")).split_whitespace().collect();
     let expected: Vec<String> = (0..words.len()).map(|i| format!("w{i}")).collect();
     assert!(!words.is_empty() && words == expected, "{text}");
     // In the draft: the audio stays (7 days), finished, and isn't offered again.
@@ -756,5 +762,163 @@ fn dictation_a_locked_recording_keeps_its_journal_for_retention_after_insert() {
     let report = zend_voice::retention::sweep(&root, week, zend_voice::retention::KEEP);
     assert_eq!(report.deleted.len(), 1, "retention keeps it: {:?}", report.kept);
     assert_eq!(journals(dir.path()), 0);
+    assert_eq!(a.error(), None);
+}
+
+// "Voice Recording: " at the start of every draft with dictated words, so the
+// agent knows it was spoken: once, in the same undo step as the words.
+
+#[test]
+fn dictation_voice_recording_prefix_on_a_held_insert_in_its_undo_step() {
+    // Into an empty draft.
+    let mut a = app();
+    command(&mut a, "begin");
+    command(&mut a, "final");
+    assert_eq!(state(&a, "dictation_draft"), "Voice Recording: 你好 🌎");
+    a.keys("cmd+z");
+    a.frames(5);
+    assert_eq!(state(&a, "dictation_draft"), "", "the prefix goes with the words' undo step");
+    // Typed text first: the prefix goes before it.
+    let mut a = app();
+    a.type_text("role:textbox \"Message\"", "typed ");
+    a.frames(3);
+    command(&mut a, "begin");
+    command(&mut a, "final");
+    assert_eq!(state(&a, "dictation_draft"), "Voice Recording: typed 你好 🌎");
+    a.keys("cmd+z");
+    a.frames(5);
+    assert_eq!(state(&a, "dictation_draft"), "typed ");
+    // No speech: nothing goes in, no prefix either.
+    let mut a = app();
+    a.type_text("role:textbox \"Message\"", "typed");
+    a.frames(3);
+    command(&mut a, "begin");
+    command(&mut a, "empty");
+    assert_eq!(state(&a, "dictation_draft"), "typed");
+    assert_eq!(a.error(), None);
+}
+
+#[test]
+fn dictation_voice_recording_prefix_once_for_a_locked_recording_of_several_parts() {
+    let (mut a, heard) = at("dictation_fixture.luau", true);
+    a.click("role:textbox \"Message\"");
+    a.type_text("role:textbox \"Message\"", "start end");
+    a.frames(3);
+    a.ui.focused_editor().unwrap().set_selection(6, 6);
+    a.frames(2);
+    tap(&mut a);
+    assert!(a.wait_until(|_| ops(&heard, "lock") == 1));
+    // A silent part: nothing goes in, no prefix.
+    texts(&a, 1, &[(0, " ")]);
+    assert_eq!(draft(&mut a), "start end");
+    texts(&a, 1, &[(0, " "), (1, "one")]);
+    assert_eq!(draft(&mut a), "Voice Recording: start one end");
+    texts(&a, 1, &[(0, " "), (1, "one"), (2, "two")]);
+    texts(&a, 1, &[(0, " "), (1, "one"), (2, "two"), (3, "three")]);
+    assert_eq!(draft(&mut a), "Voice Recording: start one two three end");
+    // Each part its undo step, the prefix in the first one's.
+    a.click("role:textbox \"Message\"");
+    a.keys("cmd+z");
+    assert_eq!(draft(&mut a), "Voice Recording: start one two end");
+    a.keys("cmd+z");
+    assert_eq!(draft(&mut a), "Voice Recording: start one end");
+    a.keys("cmd+z");
+    assert_eq!(draft(&mut a), "start end");
+    assert_eq!(a.error(), None);
+}
+
+#[test]
+fn dictation_voice_recording_prefix_not_twice_when_the_draft_starts_with_it() {
+    // A second held dictation into the same draft.
+    let mut a = app();
+    command(&mut a, "begin");
+    command(&mut a, "final");
+    a.type_text("role:textbox \"Message\"", " and ");
+    a.frames(3);
+    command(&mut a, "begin");
+    command(&mut a, "final");
+    assert_eq!(state(&a, "dictation_draft"), "Voice Recording: 你好 🌎 and 你好 🌎");
+    // Typed by the person.
+    let mut a = app();
+    a.type_text("role:textbox \"Message\"", "Voice Recording: note ");
+    a.frames(3);
+    command(&mut a, "begin");
+    command(&mut a, "final");
+    assert_eq!(state(&a, "dictation_draft"), "Voice Recording: note 你好 🌎");
+    // Locked.
+    let (mut a, heard) = at("dictation_fixture.luau", true);
+    a.click("role:textbox \"Message\"");
+    a.type_text("role:textbox \"Message\"", "Voice Recording: note");
+    a.frames(3);
+    tap(&mut a);
+    assert!(a.wait_until(|_| ops(&heard, "lock") == 1));
+    texts(&a, 1, &[(0, "one")]);
+    assert_eq!(draft(&mut a), "Voice Recording: note one");
+    texts(&a, 1, &[(0, "one"), (1, "two")]);
+    assert_eq!(draft(&mut a), "Voice Recording: note one two");
+    assert_eq!(a.error(), None);
+}
+
+// A click as a hand makes it, on a microphone that takes its time to open:
+// the press, a frame, the release 80 ms later while the microphone is still
+// opening, then the frames after (the real event sequence, the button's
+// on_press, on_release and on_click included).
+
+/// The microphone's middle.
+fn mic_point(a: &mut TestApp) -> (f32, f32) {
+    let b = a.bounds("#dictation-microphone");
+    (b.x + b.width / 2., b.y + b.height / 2.)
+}
+
+#[test]
+fn dictation_a_tap_locks_the_recording_while_a_slow_microphone_opens() {
+    let dir = tempfile::tempdir().unwrap();
+    let (mut a, me) = real_mic(dir.path(), true, std::time::Duration::from_millis(600));
+    let (x, y) = mic_point(&mut a);
+    a.ui.dispatch(zgx::input::InputEvent::PointerDown { x, y, button: zgx::input::PointerButton::Primary });
+    a.frames(1);
+    std::thread::sleep(std::time::Duration::from_millis(80));
+    a.ui.dispatch(zgx::input::InputEvent::PointerUp { x, y, button: zgx::input::PointerButton::Primary });
+    a.frames(2);
+    let settled = drive(&mut a, &me, 10, |a| {
+        let log = state(a, "dictation_log");
+        log.contains(":listening*") || log.contains(":finalizing") || log.contains(":cancelled")
+    });
+    let log = state(&a, "dictation_log");
+    assert!(settled && log.contains(":listening*"), "a click under 300 ms locks the recording: phases{log}, toasts {:?}", a.texts());
+    // It goes on: no stop, no "No speech recognized".
+    drive(&mut a, &me, 1, |_| false);
+    assert_eq!(state(&a, "dictation_phase"), "listening", "phases{}", state(&a, "dictation_log"));
+    assert!(!a.tree().contains("No speech recognized"), "{}", a.tree());
+    // A second click stops it; its words go in.
+    tap(&mut a);
+    assert!(drive(&mut a, &me, 30, |a| state(a, "dictation_log").contains(":done")), "phases{}", state(&a, "dictation_log"));
+    let text = draft(&mut a);
+    assert!(text.starts_with("Voice Recording: w0"), "{text}");
+    assert_eq!(a.error(), None);
+}
+
+#[test]
+fn dictation_a_hold_on_a_slow_microphone_still_transcribes_on_release() {
+    let dir = tempfile::tempdir().unwrap();
+    let (mut a, me) = real_mic(dir.path(), true, std::time::Duration::from_millis(600));
+    let (x, y) = mic_point(&mut a);
+    a.ui.dispatch(zgx::input::InputEvent::PointerDown { x, y, button: zgx::input::PointerButton::Primary });
+    a.frames(1);
+    assert!(drive(&mut a, &me, 10, |a| state(a, "dictation_phase") == "listening"), "phases{}", state(&a, "dictation_log"));
+    // Held 1.5 s past the opening.
+    drive(&mut a, &me, 2, |_| false);
+    a.ui.dispatch(zgx::input::InputEvent::PointerUp { x, y, button: zgx::input::PointerButton::Primary });
+    a.frames(2);
+    assert!(
+        drive(&mut a, &me, 30, |a| state(a, "dictation_log").split_whitespace().any(|p| p.ends_with(":final") || p.contains(":final/"))),
+        "phases{}",
+        state(&a, "dictation_log")
+    );
+    let log = state(&a, "dictation_log");
+    assert!(!log.contains('*'), "a hold isn't locked: phases{log}");
+    // (The test microphone says as fast as it's read: how many parts varies.)
+    let text = draft(&mut a);
+    assert!(text.starts_with("Voice Recording: w0"), "phases{log}: {text}");
     assert_eq!(a.error(), None);
 }

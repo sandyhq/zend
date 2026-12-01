@@ -178,7 +178,7 @@ fn a_dictated_draft_survives_a_restart_and_a_crash_right_after_insertion() {
         assert!(drive(&mut app, &me, 60, |_| delivered(&journals)), "delivered: {}", dictation(&app));
         copy_dir(&storage, &crashed);
         let words = draft(&mut app);
-        assert!(words.starts_with("typed w0"), "dictated into the draft: {words:?}");
+        assert!(words.starts_with("Voice Recording: typed w0"), "dictated into the draft: {words:?}");
         words
     };
     // Quit and started again.
