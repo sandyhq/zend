@@ -384,6 +384,7 @@ return {
 	["ds.sidebar.view.projects_first"] = "Projects first",
 	["ds.sidebar.view.empty_projects"] = "Empty projects",
 	["ds.sidebar.view.activity"] = "Activity",
+	["ds.sidebar.view.projects"] = "Projects view",
 	["ds.sidebar.view.activity_settings"] = "Activity settings…",
 	["ds.sidebar.empty"] = "No sessions yet",
 	["ds.sidebar.resize"] = "Resize sidebar",
