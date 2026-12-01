@@ -302,8 +302,9 @@ test("Projects view P2: a parent paged past Show more takes its children; a chil
 	local app = open("crowd_atlas_with_child")
 	local labels = with(ATLAS, "Atlas 1", "Atlas 2", "Atlas 3", "Atlas 4", "Atlas 5", "Atlas 6", "Child of six", "Cosmos", "Show 5 more", "Show 3 more")
 	-- Its first five, then the rest with Atlas 6's child (Cosmos's only
-	-- session, standing in Atlas: no Cosmos header).
-	expect(names(seq(app, labels))).to_be("Atlas,Fix the build,Write the docs,Tidy the tests,Atlas 1,Atlas 2,Show 5 more")
+	-- session, standing in Atlas: Cosmos, a real project, keeps its header
+	-- after Atlas's rows, with none of its own: it counts the child, P4).
+	expect(names(seq(app, labels))).to_be("Atlas,Fix the build,Write the docs,Tidy the tests,Atlas 1,Atlas 2,Show 5 more,Cosmos")
 	app:click(`{SIDE} >> role:button "Show 5 more"`)
 	app:frames(50)
 	expect_under(app, labels, "Atlas 6", "Child of six")
@@ -313,7 +314,7 @@ test("Projects view P2: a parent paged past Show more takes its children; a chil
 	-- It waits on you: shown past the five, under its parent, shown with it.
 	app:command("child_of_six_asks")
 	app:frames(50)
-	expect(names(seq(app, labels))).to_be("Atlas,Fix the build,Write the docs,Tidy the tests,Atlas 1,Atlas 2,Atlas 6,Child of six,Show 3 more")
+	expect(names(seq(app, labels))).to_be("Atlas,Fix the build,Write the docs,Tidy the tests,Atlas 1,Atlas 2,Atlas 6,Child of six,Show 3 more,Cosmos")
 	expect_under(app, labels, "Atlas 6", "Child of six")
 	expect(app:error()).to_be_nil()
 end)

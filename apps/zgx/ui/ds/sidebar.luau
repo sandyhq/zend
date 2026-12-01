@@ -2000,6 +2000,12 @@ local places: State<Places> = props.places or ui.use_state({ pinned = pinned_ids
 		local stands_in: { [string]: { Session } } = {}
 		local device_of: { [string]: string } = {}
 		local moved: { [string]: boolean } = {}
+		-- (What stands in another group than its own, by its own project, and
+		-- by its own device: those groups, where they're a real project's or
+		-- hold such chats, stay listed with none of their own rows, for what
+		-- they count and where a new chat starts. Not the chats in none's.)
+		local away_project: { [string]: { Session } } = {}
+		local away_device: { [string]: boolean } = {}
 		for _, p in ix.projects do
 			for _, s in p.sessions do
 				local home = p
@@ -2012,9 +2018,16 @@ local places: State<Places> = props.places or ui.use_state({ pinned = pinned_ids
 						d = par.device or UNKNOWN
 						if theirs ~= p then
 							moved[p.id] = true
+							if not p.icon then
+								away_project[p.id] = away_project[p.id] or {}
+								table.insert(away_project[p.id], s)
+							end
 						end
 						if d ~= (s.device or UNKNOWN) then
 							moved[`device:{s.device or UNKNOWN}`] = true
+							if not p.icon then
+								away_device[s.device or UNKNOWN] = true
+							end
 						end
 					end
 				end
@@ -2045,11 +2058,19 @@ local places: State<Places> = props.places or ui.use_state({ pinned = pinned_ids
 							table.insert(mine, s)
 						end
 					end
-					if (subset ~= nil or moved[p.id]) and #mine == 0 then
+					-- (A real project whose chats all stand under parents elsewhere:
+					-- listed still, on the device it's inside where it has some.)
+					local away_here = false
+					for _, s in away_project[p.id] or {} do
+						if outer == nil or outer.device == nil or (s.device or UNKNOWN) == outer.device then
+							away_here = true
+						end
+					end
+					if (subset ~= nil or moved[p.id]) and #mine == 0 and not away_here then
 						continue
 					end
 					local own = ordered(mine, placed)
-					if subset ~= nil and #own == 0 then
+					if subset ~= nil and #own == 0 and not away_here then
 						continue
 					end
 					table.insert(groups, {
@@ -2100,7 +2121,7 @@ local places: State<Places> = props.places or ui.use_state({ pinned = pinned_ids
 					end
 					-- (At the top too, a device whose sessions all stand under
 					-- parents on others.)
-					if subset == nil and moved[`device:{d}`] and #on == 0 then
+					if subset == nil and moved[`device:{d}`] and #on == 0 and not away_device[d] then
 						continue
 					end
 					on = ordered(on, placed)
@@ -3918,31 +3939,42 @@ local places: State<Places> = props.places or ui.use_state({ pinned = pinned_ids
 		end
 		-- A project's own chats, wherever they stand: a child of its sessions
 		-- standing under a parent in another project counts in its own (and
-		-- the parent's header counts none of it). On a device inside it, or
-		-- a project inside a device, that device's. Those put by hand
-		-- (pinned, a section) are counted where they stand there. Others'
-		-- groups (a device, the list): the sessions standing in it.
-		local function owned(): { Session }
+		-- the parent's header counts none of it), and so do those put by hand
+		-- (pinned, a section). On a device inside it, or a project inside a
+		-- device, that device's. Others' groups (a device, the list): the
+		-- sessions standing in it. (One pass of the sessions for its header,
+		-- kept by a computed: its counts and its tile's badge read it.)
+		local owned_now = ui.computed(function(): { Session }
 			local cur = now()
 			local mine = if cur.project then index:get().by_project[cur.project] else nil
 			if mine == nil then
 				return sessions()
 			end
-			local put = placed_in(places:get())
 			local out: { Session } = {}
 			for _, s in mine.sessions do
-				if put[s.id] == nil and (cur.device == nil or cur.device == UNKNOWN or (s.device or UNKNOWN) == cur.device) then
+				if cur.device == nil or cur.device == UNKNOWN or (s.device or UNKNOWN) == cur.device then
 					table.insert(out, s)
 				end
 			end
 			return out
+		end)
+		local function owned(): { Session }
+			return owned_now:get()
 		end
+		local by_status = ui.computed(function(): { [string]: number }
+			local out: { [string]: number } = {}
+			for _, s in owned_now:get() do
+				if s.status then
+					out[s.status] = (out[s.status] or 0) + 1
+				end
+			end
+			return out
+		end)
 		local function tally(kinds: { [string]: boolean }): number
 			local n = 0
-			for _, s in owned() do
-				if s.status and kinds[s.status] then
-					n += 1
-				end
+			local counted = by_status:get()
+			for kind in kinds do
+				n += counted[kind] or 0
 			end
 			return n
 		end
