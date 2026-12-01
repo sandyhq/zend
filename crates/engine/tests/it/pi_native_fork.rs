@@ -39,19 +39,22 @@ struct World {
     _dir: tempfile::TempDir,
 }
 
+/// The Pi the engine runs: the fixture, with its index and agent folder in `dir`.
+fn pi(dir: &std::path::Path) -> PiHarness {
+    let fixture = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../harness/tests/fixtures/fake-pi-rpc.py");
+    PiHarness::new()
+        .with_executable(fixture)
+        .with_session_store(dir.join("index"))
+        .with_agent_dir(dir.join("agent"))
+        .with_graces(Duration::from_millis(50), Duration::from_millis(100))
+}
+
 impl World {
     fn new() -> Self {
         let dir = tempfile::tempdir().unwrap();
-        let fixture = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
-            .join("../harness/tests/fixtures/fake-pi-rpc.py");
         let registry = HarnessRegistry::new();
-        registry.register(Arc::new(
-            PiHarness::new()
-                .with_executable(fixture)
-                .with_session_store(dir.path().join("index"))
-                .with_agent_dir(dir.path().join("agent"))
-                .with_graces(Duration::from_millis(50), Duration::from_millis(100)),
-        ));
+        registry.register(Arc::new(pi(dir.path())));
         let core = EngineCore::assemble(dir.path(), Arc::new(registry), HarnessId::Pi, None).unwrap();
         let cwd = dir.path().join("work");
         std::fs::create_dir_all(&cwd).unwrap();
@@ -308,5 +311,147 @@ async fn a_rewound_fork_gets_its_kept_history_not_the_old_copy() {
         reply.contains("PINEAPPLE") && !reply.contains("BANANA") && reply.ends_with("what then"),
         "{reply}"
     );
+    w.core.shutdown().await;
+}
+
+
+/// A strict fork's run (`NativeFork::strict`), straight on the engine's Pi:
+/// of "src" at the end of turn 2 (a cut is needed: turn 3 follows), with the
+/// case's fault file laid in Pi's working folder. `hidden`: as the hidden
+/// fork runs it (`HiddenRun`, strict by definition), its scope a fresh
+/// folder. Returns the run (an error for every failure here), the prompts
+/// Pi received, and what the scope holds.
+async fn strict_fork(
+    w: &World,
+    marker: &str,
+    hidden: bool,
+) -> (Result<(), String>, Vec<serde_json::Value>, Vec<PathBuf>) {
+    use zend_harness::Harness;
+    let root = w._dir.path();
+    let marks = w.core.doc_host.open("src").unwrap().doc().native_turns();
+    let mark = &marks[1];
+    let cwd = PathBuf::from(&w.cwd);
+    std::fs::write(cwd.join(marker), "").unwrap();
+    std::fs::write(cwd.join("log-commands"), "").unwrap();
+    let _ = std::fs::remove_file(cwd.join("commands.log"));
+    let scope = root.join(format!("scope-{marker}"));
+    std::fs::create_dir_all(&scope).unwrap();
+    let mut req = request("improve this", &w.cwd);
+    req.fork_from = Some(zend_proto::NativeFork {
+        session_id: mark.session_id.clone(),
+        session_file: mark.session_file.clone(),
+        leaf: mark.leaf.clone(),
+        fallback_prompt: "HISTORY\n\nimprove this".into(),
+        strict: true,
+        hidden: hidden.then(|| zend_proto::HiddenRun { scope: scope.display().to_string(), zend_tools: None }),
+    });
+    let (_, steering) = tokio::sync::mpsc::channel(8);
+    let controls = zend_harness::RunControls {
+        realtime: None,
+        execution_lease: None,
+        steering,
+        interrupt: zend_harness::CancellationToken::new(),
+        request_input: Box::new(|_| {
+            let (tx, rx) = tokio::sync::oneshot::channel();
+            let _ = tx.send(vec![]);
+            rx
+        }),
+        turn: Default::default(),
+        sandbox: None,
+    };
+    let started = match pi(root).run(req, controls).await {
+        Ok(stream) => {
+            use futures::StreamExt;
+            let events: Vec<_> = tokio::time::timeout(Duration::from_secs(20), stream.collect())
+                .await
+                .expect("the run ends");
+            events.into_iter().map(|e| e.map(|_| ()).map_err(|e| e.to_string())).collect()
+        }
+        Err(error) => Err(error.to_string()),
+    };
+    std::fs::remove_file(cwd.join(marker)).unwrap();
+    std::fs::remove_file(cwd.join("log-commands")).unwrap();
+    let prompts = std::fs::read_to_string(cwd.join("commands.log"))
+        .unwrap_or_default()
+        .lines()
+        .map(|l| serde_json::from_str::<serde_json::Value>(l).unwrap())
+        .filter(|c| c["type"] == "prompt")
+        .collect();
+    let mut left = vec![];
+    let mut dirs = vec![scope];
+    while let Some(at) = dirs.pop() {
+        for entry in std::fs::read_dir(&at).unwrap().flatten() {
+            if entry.path().is_dir() {
+                dirs.push(entry.path());
+            } else {
+                left.push(entry.path());
+            }
+        }
+    }
+    (started, prompts, left)
+}
+
+/// The source's folder (the fixture's working folder) holds no session but
+/// the source's, no staging folder and no kept file: no copy, no cut.
+fn source_folder_clean(w: &World) {
+    let file = w.session_file("src");
+    let names: Vec<_> = std::fs::read_dir(file.parent().unwrap())
+        .unwrap()
+        .map(|e| e.unwrap().file_name().into_string().unwrap())
+        .filter(|n| n.ends_with(".jsonl") || n.starts_with(".zend-fork") || n.contains("kept"))
+        .collect();
+    assert_eq!(names, [file.file_name().unwrap().to_str().unwrap()], "{names:?}");
+}
+
+/// P3: Pi's `--fork` dies after its copy: the run's error, no prompt to any Pi.
+#[tokio::test]
+async fn strict_fork_copy_failure_submits_nothing() {
+    let w = World::new();
+    w.source().await;
+    let before = std::fs::read(w.session_file("src")).unwrap();
+    let (started, prompts, left) = strict_fork(&w, "die-after-fork", false).await;
+    let error = started.expect_err("a strict fork whose copy failed must not run");
+    assert!(error.contains("native fork failed"), "{error}");
+    assert_eq!(prompts, Vec::<serde_json::Value>::new());
+    assert_eq!(left, Vec::<PathBuf>::new(), "the staging folder goes with the failure");
+    assert_eq!(std::fs::read(w.session_file("src")).unwrap(), before);
+    source_folder_clean(&w);
+    w.core.shutdown().await;
+}
+
+/// P3: Pi refuses the cut (RPC `fork`): the run's error, no prompt.
+#[tokio::test]
+async fn strict_fork_cut_failure_submits_nothing() {
+    let w = World::new();
+    w.source().await;
+    let (started, prompts, left) = strict_fork(&w, "fail-fork", false).await;
+    let error = started.expect_err("a strict fork whose cut failed must not run");
+    assert!(error.contains("native fork failed") && error.contains("Invalid entry ID"), "{error}");
+    assert_eq!(prompts, Vec::<serde_json::Value>::new());
+    assert_eq!(left, Vec::<PathBuf>::new());
+    source_folder_clean(&w);
+    w.core.shutdown().await;
+}
+
+/// P3: the run's Pi opens another session than the fork: the run's error,
+/// the fork's file removed, no prompt.
+#[tokio::test]
+async fn strict_fork_wrong_reopen_submits_nothing() {
+    let w = World::new();
+    w.source().await;
+    let (started, prompts, left) = strict_fork(&w, "open-other", false).await;
+    let error = started.expect_err("a strict fork on the wrong session must not run");
+    assert!(error.contains("native fork failed") && error.contains("instead of the fork"), "{error}");
+    assert_eq!(prompts, Vec::<serde_json::Value>::new());
+    assert_eq!(left, Vec::<PathBuf>::new(), "the fork's file goes too");
+    source_folder_clean(&w);
+    // The same fork without the fault runs, on its copy in the scope: the
+    // cases failed for their fault alone.
+    let (started, prompts, left) = strict_fork(&w, "no-fault", true).await;
+    started.unwrap();
+    assert_eq!(prompts.len(), 1, "{prompts:?}");
+    assert_eq!(prompts[0]["message"], "improve this");
+    assert_eq!(left.len(), 1, "the kept fork alone: {left:?}");
+    source_folder_clean(&w);
     w.core.shutdown().await;
 }

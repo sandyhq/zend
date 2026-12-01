@@ -710,8 +710,9 @@ pub struct RunRequest {
 /// `leaf`, the entry its turn that the fork copies through ended on. A
 /// driver that can't make the copy runs a fresh session with
 /// `fallback_prompt` (the prompt with the copied history in front) instead
-/// and says so ([`AgentEvent::NativeForkFallback`]).
-#[derive(Clone, Debug, PartialEq, Eq)]
+/// and says so ([`AgentEvent::NativeForkFallback`]); a `strict` fork
+/// never does: the failure is the run's error and nothing is submitted.
+#[derive(Clone, Debug, PartialEq, Eq, Default)]
 pub struct NativeFork {
     /// The source's session id: the file's header must name it.
     pub session_id: String,
@@ -720,6 +721,32 @@ pub struct NativeFork {
     /// The source session's entry the copy ends on.
     pub leaf: String,
     pub fallback_prompt: String,
+    /// No fallback: a copy, cut or reopen that fails ends the run with that
+    /// error before any prompt reaches the agent. A [`Self::hidden`] fork is
+    /// strict whatever this says. Default false (chat forks fall back).
+    pub strict: bool,
+    /// Run the fork hidden ([`HiddenRun`]): in a private scope, with no
+    /// authority. `None` for a chat's fork.
+    pub hidden: Option<HiddenRun>,
+}
+
+/// A hidden fork's run: no chat, no authority, the source's prompt prefix.
+/// The driver keeps everything it makes (the staged copy, the cut, the kept
+/// file, the agent's own session folder) inside `scope`, records the session
+/// in no index, writes no global setting, and answers every tool call with a
+/// refusal before it runs, while the agent still sees the source's tool list.
+/// The caller owns `scope`: it makes it, and removes it once the run's
+/// process has shut down.
+#[derive(Clone, Debug, PartialEq, Eq, Default)]
+pub struct HiddenRun {
+    /// A private folder of this run's own (absolute).
+    pub scope: String,
+    /// Zend's own MCP server as the source chat would see it, read by the
+    /// caller in-process: a JSON file `{"name", "instructions", "tools"}`
+    /// (`tools` as MCP `tools/list` gives them: `name`, `description`,
+    /// `inputSchema`). The driver registers these tools without starting
+    /// Zend's server or carrying its token. `None`: no Zend tools.
+    pub zend_tools: Option<String>,
 }
 
 /// Hand-written so a `{:?}` can never print a credential: `env` shows its

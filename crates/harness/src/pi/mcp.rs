@@ -48,6 +48,47 @@ pub(super) fn configure_all(
     Ok(Some(scratch))
 }
 
+/// A hidden fork's extensions ([`zend_proto::HiddenRun`]): the guard first
+/// (every tool call refused before it runs), then Zend's tools from the
+/// caller's snapshot file (no server process, no token: `ZEND_PI_MCP`
+/// names only the file), then one bridge per plugin server in hidden mode
+/// (it lists the tools and stops the server before the first prompt).
+pub(super) fn configure_hidden(
+    cmd: &mut Command,
+    run: &zend_proto::HiddenRun,
+    extras: &[zend_proto::McpServer],
+) -> Result<ScratchDir, HarnessError> {
+    let scratch = ScratchDir::new("pi-hidden")?;
+    let guard = scratch.path().join("zend-guard.mjs");
+    std::fs::write(&guard, include_str!("guard.mjs"))?;
+    cmd.arg("--extension").arg(guard);
+    let mut configs: Vec<serde_json::Value> = Vec::new();
+    if let Some(file) = &run.zend_tools {
+        configs.push(serde_json::json!({ "snapshot": file }));
+    }
+    for extra in extras {
+        let mut config = serde_json::to_value(extra).expect("serializable MCP config");
+        config["hidden"] = serde_json::Value::Bool(true);
+        configs.push(config);
+    }
+    for (index, config) in configs.iter().enumerate() {
+        let (var, name) = match index {
+            0 => (CONFIG_ENV.to_string(), "zend-mcp.mjs".to_string()),
+            n => (format!("{CONFIG_ENV}_{n}"), format!("zend-mcp-{n}.mjs")),
+        };
+        let source = include_str!("mcp.mjs").replace(
+            &format!("process.env.{CONFIG_ENV})"),
+            &format!("process.env.{var})"),
+        );
+        let extension = scratch.path().join(name);
+        std::fs::write(&extension, source)?;
+        cmd.arg("--extension")
+            .arg(extension)
+            .env(var, config.to_string());
+    }
+    Ok(scratch)
+}
+
 #[cfg(all(test, unix))]
 mod tests {
     use super::*;
