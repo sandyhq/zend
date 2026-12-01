@@ -709,7 +709,10 @@ local places: State<Places> = props.places or ui.use_state({ pinned = pinned_ids
 	-- panel home's lists' too).
 	local placed_for: Places? = nil
 	local placed_map: { [string]: string } = {}
-	local function nested(s: Session): boolean
+	-- (`flat_only`: where nothing is rerouted, a rail's flyout listing each
+	-- group's own sessions: only a child in its parent's own group or
+	-- section nests, as before the Projects view.)
+	local function nested(s: Session, flat_only: boolean?): boolean
 		if s.parent == nil or not nest_children:get() then
 			return false
 		end
@@ -737,27 +740,63 @@ local places: State<Places> = props.places or ui.use_state({ pinned = pinned_ids
 		if a ~= b then
 			return false
 		end
-		return a ~= nil or s.parent_here == true
+		if a ~= nil or s.parent_here == true then
+			return true
+		end
+		-- Projects: both in groups, it stands under its parent whatever its
+		-- own project or device (`groups_of` puts it in its parent's group;
+		-- its tile, text and filters stay its own). One level: a parent
+		-- that is a child itself nests nothing, so it stays in its own.
+		return not flat_only and par.parent == nil
 	end
 	-- A child session not nested: the line naming its parent.
-	local function parent_line(s: Session): string?
-		if s.parent ~= nil and s.parent_title ~= nil and not nested(s) then
+	local function parent_line(s: Session, flat_only: boolean?): string?
+		if s.parent ~= nil and s.parent_title ~= nil and not nested(s, flat_only) then
 			return locale.s("ds.sidebar.child_of", { title = s.parent_title })
 		end
 		return nil
 	end
-	local function detail(s: Session, by: Organize): string
-		local named = parent_line(s)
+	-- A child standing under its parent in another project's group, or on
+	-- another device's (Projects: `groups_of` with `across`): which of its
+	-- own the group it stands in doesn't say.
+	local function crosses(s: Session, flat_only: boolean?): (boolean, boolean)
+		if s.parent == nil or flat_only or act_now() or not nested(s) then
+			return false, false
+		end
+		local ix = index:get()
+		local par = ix.by_id[s.parent :: string]
+		if par == nil then
+			return false, false
+		end
+		return ix.project_of[s.id] ~= ix.project_of[s.parent :: string], (s.device or UNKNOWN) ~= (par.device or UNKNOWN)
+	end
+	local function detail(s: Session, by: Organize, flat_only: boolean?): string
+		local named = parent_line(s, flat_only)
 		if named then
 			return named
 		end
 		local p = project_of(s.id)
-		return SessionRow.detail(if p then p.name else nil, s.device, s.branch, by, details.location:get(), details.branch:get())
+		-- (Under a parent elsewhere: its own project or device named, as the
+		-- group it stands in is another's.)
+		local other_project, other_device = crosses(s, flat_only)
+		local row_by: any = by
+		if other_project or other_device then
+			local kept: { string } = {}
+			for _, l in SessionRow.levels(by) do
+				if not ((l == "project" and other_project) or (l == "device" and other_device)) then
+					table.insert(kept, l)
+				end
+			end
+			row_by = kept
+		end
+		-- (In no project, the chats in none's group, nothing to name.)
+		local named_project = if p and not (other_project and p.icon) then p.name else nil
+		return SessionRow.detail(named_project, s.device, s.branch, row_by, details.location:get(), details.branch:get())
 	end
 	-- A session's height: regular, two lines while it has a second to show.
-	local function session_h(s: Session, by: Organize): number
+	local function session_h(s: Session, by: Organize, flat_only: boolean?): number
 		-- (A child session's parent line shows in compact too.)
-		if (compact:get() and parent_line(s) == nil) or detail(s, by) == "" then
+		if (compact:get() and parent_line(s, flat_only) == nil) or detail(s, by, flat_only) == "" then
 			return SLOT
 		end
 		return TALL
@@ -1313,15 +1352,17 @@ local places: State<Places> = props.places or ui.use_state({ pinned = pinned_ids
 		end
 		-- The session as it stands: what the row shows of it follows it.
 		local cur = now_of(s)
+		-- (A flyout lists its group's own sessions: none rerouted there.)
+		local flat_only = in_flyout
 		local function second_line(): boolean
-			return (not compact:get() or parent_line(cur()) ~= nil) and detail(cur(), by) ~= ""
+			return (not compact:get() or parent_line(cur(), flat_only) ~= nil) and detail(cur(), by, flat_only) ~= ""
 		end
 		-- Regular's second line: where it runs, and on what (its branch's
 		-- glyph leading while the branch shows).
 		local second = SessionRow.second_line(function(): string
-			return detail(cur(), by)
+			return detail(cur(), by, flat_only)
 		end, function(): boolean
-			return details.branch:get() and cur().branch ~= nil and parent_line(cur()) == nil
+			return details.branch:get() and cur().branch ~= nil and parent_line(cur(), flat_only) == nil
 		end, second_line, fades)
 		local function strong(): boolean
 			return active(s) or selected:get() == s.id or in_split(s.id)
@@ -1409,7 +1450,8 @@ local places: State<Places> = props.places or ui.use_state({ pinned = pinned_ids
 				items = "center",
 				ui.show(function(): boolean
 					local by_now = if place and place.by_now then place.by_now() else by
-					return details.project_icon:get() and not SessionRow.groups_by(by_now, "project")
+					-- (Or it stands under its parent in another project's group.)
+					return details.project_icon:get() and (not SessionRow.groups_by(by_now, "project") or (crosses(cur(), flat_only)))
 				end, ui.div { shrink = 0, y = OPTICAL, if p.icon then Tile { inside = Icon { name = p.icon, size = 10 }, size = 16 } else (function(): Node
 					local hue, src, emoji = look(p)
 					return Tile { label = p.name, hue = hue, src = src, emoji = emoji, size = 16, project = p.id }
@@ -1447,7 +1489,7 @@ local places: State<Places> = props.places or ui.use_state({ pinned = pinned_ids
 				return cur().title
 			end,
 			h = function(): number
-				return session_h(cur(), by)
+				return session_h(cur(), by, flat_only)
 			end,
 			indent = if place and place.tree_of
 				then function(): number
@@ -1649,7 +1691,7 @@ local places: State<Places> = props.places or ui.use_state({ pinned = pinned_ids
 					local heights: { number } = {}
 					local out: Laid = { ids = ids, heights = heights, total = 0 }
 					for i, s in list do
-						local h = session_h(s, by) + (if i < #list then list_gap() else 0)
+						local h = session_h(s, by, true) + (if i < #list then list_gap() else 0)
 						out.ids[i], out.heights[i] = s.id, h
 						out.total += h
 					end
@@ -1889,10 +1931,50 @@ local places: State<Places> = props.places or ui.use_state({ pinned = pinned_ids
 	-- "device>project"; "none", one list): its first level's groups, each
 	-- with its second level's inside (`children`), its sessions all of
 	-- theirs (the rail's flyouts, its header's count and badge).
-	local function groups_of(by: Organize, placed: { [string]: string }): ({ Group }, string)
+	-- (`across`: the list's, where a child session stands in its parent's
+	-- group whatever its own project or device (`nested`'s rule: the same
+	-- one that nests it there), its tile, text and filters still its own.
+	-- Without it, the rail's: each group its own sessions, as before.)
+	local function groups_of(by: Organize, placed: { [string]: string }, across: boolean?): ({ Group }, string)
 		local ix = index:get()
 		local everything, devices = ix.everything, ix.devices
 		local levels = SessionRow.levels(by)
+		-- Where each session stands: the project's group and the device it is
+		-- listed under. Its own, or a child that nests across groups, its
+		-- parent's. (A group left with none by that, all its sessions under
+		-- parents elsewhere, isn't listed at the top: nothing of it is there.)
+		local stands_in: { [string]: { Session } } = {}
+		local device_of: { [string]: string } = {}
+		local moved: { [string]: boolean } = {}
+		for _, p in ix.projects do
+			for _, s in p.sessions do
+				local home = p
+				local d = s.device or UNKNOWN
+				if across and s.parent ~= nil and not act_now() and nested(s) then
+					local par = ix.by_id[s.parent :: string]
+					local theirs = ix.project_of[s.parent :: string]
+					if par and theirs then
+						home = theirs
+						d = par.device or UNKNOWN
+						if theirs ~= p then
+							moved[p.id] = true
+						end
+						if d ~= (s.device or UNKNOWN) then
+							moved[`device:{s.device or UNKNOWN}`] = true
+						end
+					end
+				end
+				stands_in[home.id] = stands_in[home.id] or {}
+				table.insert(stands_in[home.id], s)
+				device_of[s.id] = d
+			end
+		end
+		local function standing(p: Project): { Session }
+			return if across then stands_in[p.id] or {} else p.sessions
+		end
+		local function on_device(s: Session): string
+			return if across then device_of[s.id] or s.device or UNKNOWN else s.device or UNKNOWN
+		end
 		-- One level's groups of `subset` (nil: all; at the top, projects with
 		-- none show too, where a new chat starts), their keys under `prefix`;
 		-- inside `outer`, its project or device carried (a new chat in an
@@ -1904,12 +1986,12 @@ local places: State<Places> = props.places or ui.use_state({ pinned = pinned_ids
 			if level == "project" then
 				for _, p in ix.projects do
 					local mine: { Session } = {}
-					for _, s in p.sessions do
+					for _, s in standing(p) do
 						if subset == nil or subset[s.id] then
 							table.insert(mine, s)
 						end
 					end
-					if subset ~= nil and #mine == 0 then
+					if (subset ~= nil or moved[p.id]) and #mine == 0 then
 						continue
 					end
 					local own = ordered(mine, placed)
@@ -1958,9 +2040,14 @@ local places: State<Places> = props.places or ui.use_state({ pinned = pinned_ids
 				for _, d in devices do
 					local on: { Session } = {}
 					for _, s in everything do
-						if (s.device or UNKNOWN) == d and (subset == nil or subset[s.id]) then
+						if on_device(s) == d and (subset == nil or subset[s.id]) then
 							table.insert(on, s)
 						end
+					end
+					-- (At the top too, a device whose sessions all stand under
+					-- parents on others.)
+					if subset == nil and moved[`device:{d}`] and #on == 0 then
+						continue
 					end
 					on = ordered(on, placed)
 					if subset ~= nil and #on == 0 then
@@ -3086,7 +3173,7 @@ local places: State<Places> = props.places or ui.use_state({ pinned = pinned_ids
 			end
 		end
 		-- The groups.
-		local all_groups, title = groups_of(by, placed)
+		local all_groups, title = groups_of(by, placed, true)
 		-- (Projects with none but archived sessions: after the rest, in a
 		-- fold of their own; or, not shown, nowhere.)
 		local gs: { Group } = {}
@@ -3208,9 +3295,20 @@ local places: State<Places> = props.places or ui.use_state({ pinned = pinned_ids
 				local all, nest = nesting(listed(g.sessions))
 				local within: { [string]: boolean } = {}
 				local past = 0
+				-- (A child in a state, or open, keeps its parent shown past
+				-- them, itself under it; a parent past them takes its children.)
+				local held_up: { [string]: boolean } = {}
+				if nest then
+					for _, sess in all do
+						local pid = nest.parent_of[sess.id]
+						if pid ~= nil and (sess.id == open_id or peeks(sess)) then
+							held_up[pid] = true
+						end
+					end
+				end
 				for i, sess in all do
 					local pid = if nest then nest.parent_of[sess.id] else nil
-					if i <= GROUP_FIRST or sess.id == open_id or peeks(sess) or (pid ~= nil and within[pid :: string]) then
+					if i <= GROUP_FIRST or sess.id == open_id or peeks(sess) or held_up[sess.id] or (pid ~= nil and within[pid :: string]) then
 						within[sess.id] = true
 					else
 						past += 1

@@ -11,6 +11,7 @@ A tool's row in a reply's work opens (a chevron at its end shows under the point
 
 ### Child sessions and child events
 A chat can start other chats as subagents, side chats or child sessions (`create_chat`, `create_chats`). The parent does not wait or poll: when a child settles a turn, the engine sends the parent a `[Zend event: …]` message with the outcome and the child's last reply or question.
+In the sidebar's Projects view (grouped by project or device) a child session stands under its parent, also when it works in another project, on another device or in no project; its tile and second line name its own project and device, and a project filter finds it in its own project, flat, naming its parent. Where it can't nest (its parent archived or filtered out, Nest child sessions off, pinned, in another section of yours) it stands flat in its own group with "Child of <parent>". The collapsed rail's flyouts list each project's own sessions.
 How to use: [mcp.md](mcp.md), sections "Parent links", "Child events" and "Delegating across providers".
 
 ### Visuals that ask (`ui.answer`, `update_visual`, `read_visual`)

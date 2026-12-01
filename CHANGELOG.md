@@ -4,6 +4,9 @@ Changes of this fork (sandyhq/zend), newest first. Upstream changes are in the g
 
 ## 2026-12-01
 
+### Added
+- Projects view, a child under its parent (plan `.work/goal.md` P2): grouped by project or device, a child session stands under its parent whatever its own project or device (another project, another device in both Organize orders, no project), once; its tile, second line (its own project and device), filters and its paging stay its own, a child waiting on you keeps its parent shown past Show more, and a group the rerouting leaves empty goes (no "Chats" header for a projectless child). Where nesting doesn't apply (parent archived or filtered out, Nest child sessions off, pinned, another hand section) it stands flat in its own group, naming its parent; the collapsed rail's flyouts list by ownership as before; Activity unchanged (`apps/zgx/ui/ds/sidebar.luau` `nested`, `groups_of`, `crosses`; tests `apps/zgx/ui/tests/sidebar_projects_nesting.test.luau`).
+
 ### Changed
 - A child takes its parent's project (Projects view, P3): `create_chat` with a parent and no `project` creates the child in the parent's project and, without `cwd`, in that project's root folder, where it used to have no project and a scratch folder. An explicit `project` wins, an explicit `cwd` stays; a standalone chat, a Cloud chat and a `device` that doesn't hold the parent's project take none. The result says `projectInherited` (`crates/mcp/src/tools.rs`, `docs/mcp.md`).
 
