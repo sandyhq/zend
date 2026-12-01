@@ -349,6 +349,30 @@ test("Projects view P2: the collapsed rail lists as today", function()
 	expect(app:error()).to_be_nil()
 end)
 
+test("Projects view P2: a child kept visible in a folded group names its parent", function()
+	local app = open("child_asks_in_atlas")
+	-- (Open, it stands under its parent, which says so.)
+	expect_under(app, with(ATLAS, "Asks in Atlas"), "Write the docs", "Asks in Atlas")
+	expect(second(app, "Asks in Atlas"):find("Child of", 1, true)).to_be_nil()
+	-- Atlas folded: Write the docs (idle) goes, Asks in Atlas (waiting) stays,
+	-- on its own, so it names its parent.
+	app:click(`{SIDE} >> role:button "Atlas"`)
+	app:frames(40)
+	expect(shows(app, "Write the docs")).to_be(false)
+	expect(shows(app, "Asks in Atlas")).to_be(true)
+	expect(second(app, "Asks in Atlas")).to_be("Child of Write the docs")
+	expect(app:error()).to_be_nil()
+end)
+
+test("Projects view P2: a child of a child stands flat and names its parent", function()
+	local app = open("child_in_cosmos", "grandchild_in_cosmos")
+	-- Sketch the API (a child itself) nests nothing: Grand child stands on
+	-- its own, so it names its parent, not standing under it.
+	expect(shows(app, "Grand child")).to_be(true)
+	expect(second(app, "Grand child"):find("Child of Sketch the API", 1, true) ~= nil).to_be(true)
+	expect(app:error()).to_be_nil()
+end)
+
 test("Projects view classes: .session-title on every row, nested and after opening N done, in its session's context", function()
 	-- (Atlas's three children, seen and idle, are folded behind "3 done":
 	-- their rows and class there once it's opened, nested across projects
