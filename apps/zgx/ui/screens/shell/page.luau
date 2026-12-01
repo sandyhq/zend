@@ -2037,7 +2037,7 @@ return function(props: Props): Node
 		beside,
 		panel_edge,
 		-- The sessions open, along the whole top bar: from just past the sidebar's
-		-- "…" (with it shut, past Back and Forward) to the panel toggle.
+		-- header buttons (with it shut, past Back and Forward) to the panel toggle.
 		session_tabs.Strip {
 			window_x = function(): number
 				-- (The row ends at the window's right: where it starts is what its
@@ -2051,7 +2051,9 @@ return function(props: Props): Node
 					return past
 				end
 				local button = (ui.theme.get("zend.icon_button.md") :: number?) or 24
-				return past + button + 8
+				-- (Two buttons: the sidebar's Projects view switch and its
+				-- "…", 2 apart as ds/sidebar's VIEW_GAP has them.)
+				return past + button + 2 + button + 8
 			end,
 			-- (Clear of the panel toggle, and of Expand while the panel's open.)
 			right = function(): number
