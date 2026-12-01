@@ -432,6 +432,12 @@ pub mod methods {
     /// Download + apply the newest release on the target device (symlink-managed
     /// installs; the service restart is scheduled after the reply flushes).
     pub const APPLY_UPDATE: &str = "ApplyUpdate";
+    /// One hidden fork of a chat, its reply text and raw usage
+    /// (`{chatId, instruction, timeoutMs?, maxBytes?}` → `{text, usage, ms}`):
+    /// the measurement probe (improve-prompt D9). This device's owner token
+    /// alone, never an agent's, a peer's or a phone's, and only while the
+    /// engine started with `ZEND_HIDDEN_FORK_PROBE=1`.
+    pub const HIDDEN_FORK_PROBE: &str = "HiddenForkProbe";
     /// Device-local agent CLI update lifecycle. The stream emits the complete
     /// ordered status list initially and after every transition.
     pub const WATCH_HARNESS_UPDATES: &str = "WatchHarnessUpdates";
@@ -916,6 +922,7 @@ pub fn local_only(method: &str) -> bool {
             | methods::PLUGIN_SEND
             | methods::CALL_PLUGIN_SERVICE
             | methods::PLUGIN_AGENTS
+            | methods::HIDDEN_FORK_PROBE
             | methods::WATCH_PLUGIN_CHANNEL
             | methods::PLUGIN_SIGNING_KEY
             | methods::LIST_TEMPLATES

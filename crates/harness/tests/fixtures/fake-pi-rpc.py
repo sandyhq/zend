@@ -14,7 +14,15 @@ stats (`/session`) are `reply:/session`, and kept nowhere. With
 `log-commands` in the working folder each Pi appends its launch to
 `launches.log` (argv, its ZEND_* variables, and the text of each
 `--extension` file) and every command it receives to `commands.log`, one
-JSON line each: the record of what reached Pi (a prompt, a setting)."""
+JSON line each: the record of what reached Pi (a prompt, a setting); each
+launch line carries the Pi's `pid`. `replies.json` in the working folder
+scripts the replies: a list of {match, text, usage, delayMs}, the first
+whose `match` is in the prompt answering it (`text` with {message} and
+{history}, the user texts before it joined by " | ", {ids}, the ids of
+the entries before it, and {zend_tools}, the tool names of the Zend
+snapshot ZEND_PI_MCP names; `usage` written raw
+on the reply's session entry; `delayMs` waited before answering). It
+lists two models (mock/fast, mock/deep) and four thinking levels."""
 import json
 import os
 from pathlib import Path
@@ -44,7 +52,7 @@ def extension_texts():
                 found[sys.argv[at + 1]] = None
     return found
 
-log('launches.log', {'argv': sys.argv[1:], 'env': {k: v for k, v in os.environ.items() if k.startswith('ZEND_')}, 'extensions': extension_texts()})
+log('launches.log', {'pid': os.getpid(), 'argv': sys.argv[1:], 'env': {k: v for k, v in os.environ.items() if k.startswith('ZEND_')}, 'extensions': extension_texts()})
 
 def arg(flag):
     return sys.argv[sys.argv.index(flag) + 1] if flag in sys.argv else None
@@ -100,6 +108,31 @@ def append(entry):
         with open(path, 'a') as f:
             f.write(json.dumps(entry) + '\n')
 
+def scripted(message):
+    try:
+        replies = json.loads(Path('replies.json').read_text())
+    except (OSError, ValueError):
+        return None
+    for reply in replies:
+        if reply.get('match', '') in message:
+            return reply
+    return None
+
+def history():
+    said = []
+    for e in entries:
+        m = e.get('message', {})
+        if m.get('role') == 'user':
+            said.append(''.join(c.get('text', '') for c in m.get('content', [])))
+    return ' | '.join(said)
+
+def zend_tools():
+    try:
+        snapshot = json.loads(os.environ.get('ZEND_PI_MCP', '{}')).get('snapshot')
+        return ','.join(t['name'] for t in json.loads(Path(snapshot).read_text())['tools']) if snapshot else ''
+    except (OSError, ValueError, KeyError, TypeError):
+        return 'unreadable'
+
 def crash():
     time.sleep(0.15)
     os._exit(7)
@@ -127,6 +160,10 @@ for line in sys.stdin:
         data = 'reply:/session'
     if kind == 'get_commands':
         data = {'commands': []}
+    if kind == 'get_available_models':
+        data = {'models': [{'provider': 'mock', 'id': 'fast'}, {'provider': 'mock', 'id': 'deep'}]}
+    if kind == 'get_available_thinking_levels':
+        data = {'levels': ['off', 'low', 'medium', 'high']}
     if kind == 'get_entries':
         data = {'entries': entries, 'leafId': entries[-1]['id'] if entries else None}
     if kind == 'fork':
@@ -148,10 +185,19 @@ for line in sys.stdin:
         success = False
     emit({'id': req.get('id'), 'type': 'response', 'command': kind, 'success': success, 'data': data, 'error': error})
     if kind == 'prompt' and success:
+        script = scripted(req['message'])
         text = 'reply:' + req['message']
+        assistant = {'role': 'assistant', 'content': []}
+        if script is not None:
+            text = (script.get('text', text).replace('{history}', history()).replace('{message}', req['message'])
+                    .replace('{ids}', ','.join(e['id'] for e in entries)).replace('{zend_tools}', zend_tools()))
+            if 'usage' in script:
+                assistant['usage'] = script['usage']
+            time.sleep(script.get('delayMs', 0) / 1000)
+        assistant['content'] = [{'type': 'text', 'text': text}]
         append({'type': 'message', 'message': {'role': 'user', 'content': [{'type': 'text', 'text': req['message']}]}})
         append({'type': 'message', 'message': {'role': 'toolResult', 'content': [{'type': 'text', 'text': 'tool ran'}]}})
-        append({'type': 'message', 'message': {'role': 'assistant', 'content': [{'type': 'text', 'text': text}]}})
+        append({'type': 'message', 'message': assistant})
         emit({'type': 'agent_start'})
         emit({'type': 'message_start', 'message': {'role': 'user'}})
         emit({'type': 'message_end', 'message': {'role': 'assistant', 'content': [{'type': 'text', 'text': text}], 'stopReason': 'stop'}})

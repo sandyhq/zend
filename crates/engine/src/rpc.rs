@@ -1074,6 +1074,8 @@ pub struct EngineRpc {
     viewport_focus: crate::desktop_notify::ViewportFocus,
     /// The plugins service (absent in bare test assemblies).
     plugins: Option<crate::plugins::Plugins>,
+    /// Hidden forks of chats, for the restricted probe ([`methods::HIDDEN_FORK_PROBE`]).
+    hidden_forks: Option<crate::hidden_fork::HiddenForks>,
     engine_info: EngineInfo,
 }
 
@@ -1135,6 +1137,7 @@ impl EngineRpc {
             credentials: None,
             viewport_focus: Default::default(),
             plugins: None,
+            hidden_forks: None,
             engine_info,
         }
     }
@@ -1142,6 +1145,11 @@ impl EngineRpc {
     /// Attach the plugins service (the Plugin* methods).
     pub fn with_plugins(mut self, plugins: crate::plugins::Plugins) -> Self {
         self.plugins = Some(plugins);
+        self
+    }
+
+    pub fn with_hidden_forks(mut self, forks: crate::hidden_fork::HiddenForks) -> Self {
+        self.hidden_forks = Some(forks);
         self
     }
 
@@ -5081,6 +5089,51 @@ impl RpcService for EngineRpc {
                 Ok(RpcReply::Stream(Box::pin(futures::stream::poll_fn(
                     move |cx| rx.poll_recv(cx),
                 ))))
+            }
+            methods::HIDDEN_FORK_PROBE => {
+                // The measurement probe (improve-prompt D9): this device's
+                // owner alone, and only on an engine started for it.
+                if std::env::var(crate::hidden_fork::PROBE_ENV).as_deref() != Ok("1") {
+                    return Err(RpcError::Failed(format!(
+                        "the hidden-fork probe is off (start the engine with {}=1)",
+                        crate::hidden_fork::PROBE_ENV
+                    )));
+                }
+                if !zend_rpc::caller().is_local() {
+                    return Err(RpcError::Failed("the hidden-fork probe is this device's owner's alone".into()));
+                }
+                #[derive(Deserialize)]
+                #[serde(rename_all = "camelCase")]
+                struct P {
+                    chat_id: String,
+                    instruction: String,
+                    timeout_ms: Option<u64>,
+                    max_bytes: Option<usize>,
+                }
+                let p: P = parse_params(params)?;
+                let forks = self
+                    .hidden_forks
+                    .as_ref()
+                    .ok_or_else(|| RpcError::Failed("hidden forks unavailable".into()))?;
+                let started = std::time::Instant::now();
+                let reply = forks
+                    .run(crate::hidden_fork::HiddenForkRequest {
+                        chat_id: &p.chat_id,
+                        instruction: &p.instruction,
+                        timeout: p
+                            .timeout_ms
+                            .map(Duration::from_millis)
+                            .unwrap_or(crate::hidden_fork::DEFAULT_TIMEOUT),
+                        max_bytes: p.max_bytes.unwrap_or(crate::hidden_fork::DEFAULT_MAX_BYTES),
+                        cancel: zend_harness::CancellationToken::new(),
+                    })
+                    .await
+                    .map_err(|e| RpcError::Failed(format!("{}: {e}", e.code())))?;
+                RpcReply::value(&serde_json::json!({
+                    "text": reply.text,
+                    "usage": reply.usage,
+                    "ms": started.elapsed().as_millis() as u64,
+                }))
             }
             methods::UPDATE_STATUS => Ok(RpcReply::Stream(watch_stream(self.updater()?.watch()))),
             methods::APPLY_UPDATE => {

@@ -105,3 +105,12 @@ bridge with `hidden: true` (initialize, `tools/list`, stop, at
 `session_start`, before the first prompt). Every tool stays registered
 exactly as a normal run registers it, so the request's tool list and system
 prompt equal the source's; each `execute` throws.
+
+The engine's caller is `crates/engine/src/hidden_fork.rs` (ADR 0009). It
+makes the scope `<data>/hidden-forks/<uuid>/`, writes the snapshot there
+(`zend-tools.json`, the chat's Zend instructions and `tools/list` read from
+the engine's own MCP endpoint with a grant it drops once read), forks at the
+source's last complete reply, holds the scope's lease in
+`RunControls::execution_lease` until Pi is reaped, then reads the raw usage
+of the fork's first own reply from the session file in the scope (`usage`:
+`input`, `cacheRead`, `cacheWrite`) and removes the scope.

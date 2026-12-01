@@ -72,6 +72,7 @@ mod http_error;
 pub mod instance_lock;
 pub mod local_import;
 pub mod heap;
+pub mod hidden_fork;
 pub mod managed;
 mod hosted_models;
 pub mod live_visuals;
@@ -269,6 +270,9 @@ pub struct EngineCore {
     pub local_import: Option<local_import::LocalImporter>,
     /// Plugins under `{data}/plugins/` (the plugins contract).
     pub plugins: plugins::Plugins,
+    /// Hidden forks of chats ([`hidden_fork`]): one instruction on a native
+    /// copy of a Pi chat's session, leaving nothing.
+    pub hidden_forks: hidden_fork::HiddenForks,
     workspace_scope: WorkspaceScope,
     /// Auth service (attached by [`Engine::run`]; a lazy dev-mode instance otherwise).
     auth: std::sync::Mutex<Option<Auth>>,
@@ -563,6 +567,14 @@ impl EngineCore {
         plugins.start();
         let child_events =
             child_events::spawn(sessions.clone(), doc_host.clone(), workspace.clone(), uploads.clone());
+        let hidden_forks = hidden_fork::HiddenForks::new(
+            sessions.clone(),
+            doc_host.clone(),
+            workspace.clone(),
+            registry.clone(),
+            plugins.clone(),
+            data_dir,
+        );
         Ok(Self {
             sessions,
             doc_host,
@@ -583,6 +595,7 @@ impl EngineCore {
             device_id,
             local_import,
             plugins,
+            hidden_forks,
             workspace_scope: profile.scope(),
             auth: std::sync::Mutex::new(None),
             links: std::sync::Mutex::new(None),
@@ -751,7 +764,8 @@ impl EngineCore {
         .with_remote_terminals(self.remote_terminals.clone())
         .with_harness_updates(self.harness_updates.clone())
         .with_viewport_focus(self.viewport_focus.clone())
-        .with_plugins(self.plugins.clone());
+        .with_plugins(self.plugins.clone())
+        .with_hidden_forks(self.hidden_forks.clone());
         if let Some(links) = self.links() {
             rpc = rpc.with_links(links);
         }
