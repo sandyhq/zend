@@ -437,6 +437,15 @@ the selected device, and a project id belonging to another device is rejected.
 Neither argument means a projectless session on the local engine. Repeated names
 or paths are errors with candidate ids and devices; use ids from discovery.
 
+Without project, a child takes its parent's project: `create_chat` (and each request
+in `create_chats`) with a parent, the explicit `parent` or the origin chat, and no
+`project` creates the child in the parent's project and, without `cwd`, in that
+project's root folder (before: no project, a scratch folder). The device follows the
+project. An explicit `project` wins and an explicit `cwd` stays the folder. A
+standalone chat (`kind: "chat"`), a Cloud chat (`cloud: true`) and a call whose
+`device` doesn't hold the parent's project take none, as before. The result's
+`projectInherited` says which happened.
+
 Before writing, creation checks the chosen engine's harness catalog, chooses
 its connected default (Claude Code when connected, otherwise the first connected
 non-mock harness, falling back to an available provider), and validates any
@@ -465,7 +474,7 @@ create_chat {
 }
 ```
 
-Without a project (the host uses its home directory unless `cwd` is given):
+Without a project (a standalone chat; the host gives it its own scratch folder unless `cwd` is given):
 
 ```json
 {"kind":"chat", "device":"<device-id>", "harness":"codex", "prompt":"Reply with pong", "wait":true}
