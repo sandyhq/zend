@@ -75,6 +75,7 @@ const BAR: &[&str] = &[
     "role:button \"Toggle sidebar\"",
     "role:button \"Back\"",
     "role:button \"Forward\"",
+    "role:button \"Projects view\"",
     "role:button \"Sidebar view options\"",
     "role:button \"Panel\"",
     // The chats' tabs along the bar, and the panel's Expand beside its toggle.
