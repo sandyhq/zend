@@ -82,7 +82,7 @@ the file as committed at HEAD (`git show HEAD:<path>`), the path relative to the
 
 ```sh
 CHECKOUT=<name> infra/dev/on-server.sh --bg infra/dev/suite.sh workspace --record
-ssh AI cat ~/zend-build/status/<name>       # state=done and exit=0 (at sha=<the HEAD you meant>) is a pass
+ssh AI 'cat ~/zend-build/status/<name>'     # state=done and exit=0 (at sha=<the HEAD you meant>) is a pass
 ssh AI tail -n 5 ~/zend-build/logs/<name>.log
 ```
 
