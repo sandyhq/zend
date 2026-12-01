@@ -44,6 +44,11 @@ command("folders", function(now: any)
 	cwd(now, "a3", "/work/atlas/docs/site")
 	cwd(now, "b2", "/srv/borealis")
 end)
+-- An idle chat in a worktree of Atlas, on a branch (it stands in Activity's
+-- list, where a working chat is folded behind its shelf).
+command("idle_worktree", function(now: any)
+	table.insert(now.chats, { id = "w1", title = "Idle worktree", project = "atlas", device = "mac", branch = "idle/branch", cwd = "/work/atlas-wt/wt-idle", updated = NOW - 700, created = NOW - 2 * HOUR, agent = "claude" })
+end)
 -- A child of Write the docs in a worktree, on a branch of its own.
 command("flat_kid", function(now: any)
 	table.insert(now.chats, { id = "k1", title = "Flat kid", project = "atlas", device = "mac", branch = "kid/branch", cwd = "/work/atlas-wt/kid", updated = NOW - 300, created = NOW - HOUR, agent = "claude", parent = "a2", child_kind = "session" })

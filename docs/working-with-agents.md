@@ -11,7 +11,7 @@ An agent in a chat can hand work to other agents. What it starts shows in differ
 | Child session | its own row in the sidebar, nested under the chat, with its own page | a larger piece you may want to follow or talk to; kept when the parent is archived or deleted |
 | Side chat | beside the chat | a conversation of your own on the side |
 
-In the sidebar a child session stands under its parent, also when it works in another project or on another device: its icon and second line name its own project and device. Pinned, in another section of yours, or with its parent archived, it stands on its own, its second line naming its parent.
+In the sidebar a child session stands under its parent, also when it works in another project or on another device: its icon and second line name its own project and device. Pinned, in another section of yours, or with its parent archived, it stands on its own, its second line naming its parent. In the Projects view a row also names the folder its chat works in when that isn't its project's own (a worktree), and a child that stands flat shows its branch beside "Child of …".
 
 A child can run on another harness or model than its parent (a Pi chat can hand work to Claude Code or Codex). Delegation is one level deep: a child starts no chats.
 

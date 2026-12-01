@@ -76,12 +76,15 @@ test("Projects view P8: compact rows show the folder only on a second line they 
 end)
 
 test("Activity unchanged: rows name no worktree folder", function()
-	local app = open(false, "folders", "flat_kid")
+	local app = open(false, "folders", "flat_kid", "idle_worktree")
 	app:set_state(ACTIVITY, true)
 	app:frames(60)
-	for _, title in { "Fix the build", "Tidy the tests", "Write the docs", "Flat kid" } do
-		local line = second(app, title)
-		expect(`{title}: {line:find("fix-build", 1, true) == nil and line:find("site", 1, true) == nil and line:find("kid ·", 1, true) == nil}`).to_be(`{title}: true`)
-	end
+	-- (The idle chats stand in the list: their lines, beside the Projects
+	-- view's, which name "site" and "wt-idle".)
+	local worktree = second(app, "Idle worktree")
+	expect(worktree:find("idle/branch", 1, true) ~= nil).to_be(true)
+	expect(worktree:find("wt-idle", 1, true)).to_be_nil()
+	local subfolder = second(app, "Tidy the tests")
+	expect(subfolder:find("site", 1, true)).to_be_nil()
 	expect(app:error()).to_be_nil()
 end)
