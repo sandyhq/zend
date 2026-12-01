@@ -1,0 +1,6 @@
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 0.00s
+────────────
+ Nextest run ID 0131e355-dabb-4071-8128-6605b3da7127 with nextest profile: default
+    Starting 2 tests across 2 binaries (7 tests skipped)
+────────────
+     Summary [   0.008s] 2 tests run: 2 passed, 7 skipped

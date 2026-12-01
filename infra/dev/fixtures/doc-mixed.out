@@ -1,0 +1,32 @@
+   Compiling scratch-nx v0.0.0 (/w)
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 0.09s
+   Doc-tests scratch_nx
+
+running 3 tests
+test src/lib.rs - doc_ignored (line 16) ... ignored
+test src/lib.rs - doc_fail (line 9) ... FAILED
+test src/lib.rs - (line 3) ... ok
+
+failures:
+
+---- src/lib.rs - doc_fail (line 9) stdout ----
+Test executable failed (exit status: 101).
+
+stderr:
+
+thread 'main' (80) panicked at src/lib.rs:3:1:
+assertion `left == right` failed
+  left: 1
+ right: 2
+note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+
+
+
+failures:
+    src/lib.rs - doc_fail (line 9)
+
+test result: FAILED. 1 passed; 1 failed; 1 ignored; 0 measured; 0 filtered out; finished in 0.08s
+
+error: doctest failed, to rerun pass `--doc`
+error: 1 target failed:
+    `--doc`
