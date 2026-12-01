@@ -331,6 +331,25 @@ local function say(word: string): string
 	return locale.s(`shell.sidebar.filter.state.{word}`)
 end
 
+-- The last segment of a chat's folder, when it isn't its project's own
+-- (a worktree, a subfolder); nil in the project's folder, in no project, or
+-- with no folder known.
+local function folder_of(cwd: string?, path: string?): string?
+	if not cwd or not path then
+		return nil
+	end
+	local function plain(p: string): string
+		local slashed = string.gsub(p, "\\", "/")
+		local q = string.gsub(slashed, "/+$", "")
+		return if q == "" then "/" else q
+	end
+	local a, b = plain(cwd), plain(path)
+	if a == b then
+		return nil
+	end
+	return string.match(a, "([^/]+)$")
+end
+
 -- The Archived shelf's sessions (the most recently moved first), as the
 -- list's rows read them.
 local shelf = ui.computed(function(): { any }
@@ -342,6 +361,11 @@ local shelf = ui.computed(function(): { any }
 	end
 	for _, c in sessions.archived:get() do
 		titles[c.id] = c.title
+	end
+	-- (Each project's own folder, by its id, for the folder a row names.)
+	local paths: { [string]: string } = {}
+	for _, p in sessions.now:get().projects do
+		paths[p.id] = p.path
 	end
 	for _, c in sessions.archived:get() do
 		table.insert(out, {
@@ -355,6 +379,9 @@ local shelf = ui.computed(function(): { any }
 			device = names[c.device] or locale.s("shell.sidebar.unknown_device"),
 			device_id = c.device,
 			branch = c.branch,
+			-- (The folder it worked in, where that isn't its project's: the
+			-- Projects view names it, as on a live row.)
+			folder = folder_of(c.cwd, if c.project then paths[c.project] else nil),
 			-- (A child session on the shelf is a row of its own, naming its
 			-- parent.)
 			parent = c.parent,
@@ -469,25 +496,6 @@ route.narrowed_project(function(): string?
 	end
 	return nil
 end)
-
--- The last segment of a chat's folder, when it isn't its project's own
--- (a worktree, a subfolder); nil in the project's folder, in no project, or
--- with no folder known.
-local function folder_of(cwd: string?, path: string?): string?
-	if not cwd or not path then
-		return nil
-	end
-	local function plain(p: string): string
-		local slashed = string.gsub(p, "\\", "/")
-		local q = string.gsub(slashed, "/+$", "")
-		return if q == "" then "/" else q
-	end
-	local a, b = plain(cwd), plain(path)
-	if a == b then
-		return nil
-	end
-	return string.match(a, "([^/]+)$")
-end
 
 local projects = ui.computed(function(): { ds.SidebarProject }
 	local now = sessions.now:get()
