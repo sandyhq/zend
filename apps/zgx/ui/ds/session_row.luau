@@ -66,6 +66,9 @@ export type Session = {
 	title: string,
 	status: status.Kind?,
 	time: (number | string)?,
+	-- The Projects view's: how soon it wakes (it's asleep), shown in the
+	-- corner in the time's place, and beside its state if it has one.
+	wake: string?,
 	agent: Mark.Name?,
 	-- An agent from the ACP registry: its harness (`acp.<id>`) and icon,
 	-- drawn in its colours (ds.AgentMark) where `agent` is a built-in mark.
@@ -186,6 +189,9 @@ end
 
 -- When it last moved, as a corner reads it.
 function M.when(s: Session): string
+	if s.wake then
+		return s.wake
+	end
 	local t = s.time
 	if type(t) == "number" then
 		return status.ago(status.since(t))
@@ -193,15 +199,32 @@ function M.when(s: Session): string
 	return t or ""
 end
 
--- Its corner at rest: its state's glyph, else how long ago it moved.
+-- Its corner at rest: its state's glyph, else how long ago it moved (or,
+-- asleep, when it wakes); asleep with a state, the wake and the glyph.
 function M.standing(cur: () -> Session): Node
 	return ui.presence(function(): string
-		return cur().status or "time"
+		local s = cur()
+		if s.status and s.wake then
+			return `{s.status}+wake`
+		end
+		return s.status or "time"
 	end, function(kind: string): Node
 		if kind == "time" then
 			return M.hint(function(): string
 				return M.when(cur())
 			end)
+		end
+		local with_wake = string.match(kind, "^(.+)%+wake$")
+		if with_wake then
+			return ui.row {
+				shrink = 0,
+				items = "center",
+				gap = "$space.1",
+				M.hint(function(): string
+					return cur().wake or ""
+				end),
+				M.state(with_wake :: status.Kind),
+			}
 		end
 		return M.state(kind :: status.Kind)
 	end)

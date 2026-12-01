@@ -585,7 +585,11 @@ local projects = ui.computed(function(): { ds.SidebarProject }
 			id = c.id,
 			title = c.title,
 			status = status :: any,
-			time = if c.sleep_until then activity.wakes_in(c.sleep_until) else c.updated,
+			-- (Activity's Asleep shelf shows the wake in the time's place. The
+			-- Projects view sorts by when it moved, as every row: the wake is
+			-- `wake`, for the corner to show.)
+			time = if on_shelf == "asleep" and c.sleep_until then activity.wakes_in(c.sleep_until) else c.updated,
+			wake = if not act and c.sleep_until then activity.wakes_in(c.sleep_until) else nil,
 			asleep = if c.sleep_until then true else nil,
 			shelf = on_shelf,
 			rank = rank,

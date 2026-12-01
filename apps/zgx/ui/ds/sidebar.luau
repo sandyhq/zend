@@ -96,8 +96,11 @@ export type Session = {
 	-- the top).
 	shelf: string?,
 	rank: number?,
-	-- Put to sleep (either view): its corner counts down to its wake.
+	-- Put to sleep (either view).
 	asleep: boolean?,
+	-- The Projects view's: how soon it wakes, as the corner says it (the
+	-- row's `time` stays when it last moved, which orders it).
+	wake: string?,
 	-- A child session: the chat that started it (`parent`), its title, and
 	-- whether it stands in the same list as that chat (`parent_here`: the
 	-- same group and device), where it nests under it while `nest_children`
