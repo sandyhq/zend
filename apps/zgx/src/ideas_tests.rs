@@ -720,7 +720,7 @@ fn a_memo_whose_last_words_never_reached_its_record_gets_them_from_its_journal()
         })
         .unwrap();
     drop(shared);
-    assert_ne!(store.get(&memo).unwrap().transcript, Some(Transcript::Done));
+    assert_ne!(store.get(&memo).unwrap().unwrap().transcript, Some(Transcript::Done));
 
     let (p, _fake) = parts(tmp.path(), Err("no microphone".into()), true);
     let mut service = Service::new(p);

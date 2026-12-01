@@ -24,6 +24,8 @@ pub struct Take {
     pub login: Option<String>,
     /// Time left, once the recording nears its limit.
     pub warning: Option<Duration>,
+    /// Samples the microphone lost because the computer fell behind.
+    pub dropped: u64,
     pub ended: Option<EndReason>,
     /// Every segment has text or is kept; set by `Settled`.
     pub settled: Option<u32>,
@@ -46,6 +48,7 @@ impl Take {
             kept: BTreeMap::new(),
             login: None,
             warning: None,
+            dropped: 0,
             ended: None,
             settled: None,
             saved: false,
@@ -70,13 +73,14 @@ impl Take {
                 }
                 Event::Login(hint) => self.login = Some(hint),
                 Event::Warning { remaining } => self.warning = Some(remaining),
+                Event::Dropped(n) => self.dropped = n,
                 Event::Ended { reason, .. } => self.ended = Some(reason),
                 Event::Settled { kept } => self.settled = Some(kept),
                 Event::Error(e) => {
                     // (A note, not a verdict: the recording goes on.)
                     self.kept.entry(u32::MAX).or_insert(e);
                 }
-                Event::Cut { .. } | Event::Dropped(_) => {}
+                Event::Cut { .. } => {}
             }
         }
         changed

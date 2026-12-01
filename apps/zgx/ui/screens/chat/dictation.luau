@@ -172,6 +172,13 @@ local function settle(l: any)
 	if not l.done or l.used < #(M.texts:peek().items or {}) then return end
 	live = nil
 	op("cancel", { delivered = true })
+	-- A recording whose writer failed: its words are in the draft, and it
+	-- isn't sent; what it couldn't write is offered at the next start.
+	local s = M.state:peek()
+	if s.ended == "failed" then
+		say(s.error)
+		return
+	end
 	if l.send then
 		ui.after(0, function()
 			local b = find(l.target)
@@ -443,6 +450,10 @@ local function notices(s: any)
 		told.device = true
 		toast.show { title = ui.t("chat.dictation.device_title"):get(), body = ui.t("chat.dictation.device_body"):get(), tone = "warning" }
 	end
+	if (s.dropped or 0) > 0 and not told.dropped then
+		told.dropped = true
+		toast.show { title = ui.t("chat.dictation.dropped_title"):get(), body = ui.t("chat.dictation.dropped_body"):get(), tone = "warning" }
+	end
 	if s.login and not told.login then
 		told.login = true
 		toast.show { title = ui.t("chat.dictation.login_title"):get(), body = s.login, tone = "warning" }
@@ -604,8 +615,15 @@ ui.effect(function()
 		-- (The draft changed: the recording stays, offered at the next start.)
 		if not ok then op("cancel") return end
 		local text = s.text or ""
+		-- The writer failed: the words it got go in, nothing is sent, and the
+		-- error is said; its journal stays offered for what it couldn't write.
+		local failed = s.ended == "failed"
+		if failed then
+			p.send = false
+			say(s.error)
+		end
 		if not string.find(text, "%S") then
-			toast.show { title = ui.t("chat.dictation.no_speech"):get(), tone = "warning" }
+			if not failed then toast.show { title = ui.t("chat.dictation.no_speech"):get(), tone = "warning" } end
 			-- (Nothing to insert: its audio is kept a week all the same.)
 			op("cancel", { delivered = true })
 			return

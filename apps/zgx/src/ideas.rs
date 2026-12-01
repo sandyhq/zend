@@ -260,12 +260,10 @@ impl Service {
             let memo = record.meta["memo"].as_str().unwrap_or_default();
             // (Its memo has the audio and its final words: a quit between the
             // last word and the memo's record leaves them only here.)
-            let kept = self
-                .store
-                .as_ref()
-                .ok()
-                .and_then(|s| s.get(memo))
-                .is_some_and(|i| i.audio.is_some() && i.transcript == Some(Transcript::Done));
+            // (Its WAV must be there, not only named, and its record readable.)
+            let kept = self.store.as_ref().is_ok_and(|s| {
+                s.get(memo).ok().flatten().is_some_and(|i| s.has_audio(&i) && i.transcript == Some(Transcript::Done))
+            });
             if record.segments.is_empty() || (record.finished && kept) {
                 let _ = std::fs::remove_dir_all(&dir);
             } else if record.finished {
@@ -293,7 +291,10 @@ impl Service {
             let _ = lock(&session.journal()).set_meta(json!({"memo": memo, "created": created}));
         }
         let mut take = Take::new(session, memo, created);
-        let has_memo = self.store.as_ref().ok().and_then(|s| s.get(&take.memo)).is_some_and(|i| i.audio.is_some());
+        let has_memo = self
+            .store
+            .as_ref()
+            .is_ok_and(|s| s.get(&take.memo).ok().flatten().is_some_and(|i| s.has_audio(&i)));
         if has_memo {
             take.saved = true;
         } else {
@@ -548,7 +549,12 @@ impl Service {
     /// deleted meanwhile has nothing to write: true).
     fn write_memo(&mut self, id: &str, change: impl FnOnce(&mut Idea)) -> bool {
         let Ok(store) = self.store() else { return false };
-        let Some(mut idea) = store.get(id) else { return true };
+        // (A record that can't be read is not "deleted": not written.)
+        let mut idea = match store.get(id) {
+            Ok(Some(idea)) => idea,
+            Ok(None) => return true,
+            Err(_) => return false,
+        };
         change(&mut idea);
         let written = store.put(&idea).is_ok();
         self.reload();
@@ -576,7 +582,7 @@ impl Service {
     /// segments of at most 28 s, becomes one, and the session transcribes it.
     fn rebuild(&mut self, id: &str) -> Result<(), String> {
         let store = self.store()?;
-        let idea = store.get(id).ok_or("This idea is gone")?;
+        let idea = store.get(id)?.ok_or("This idea is gone")?;
         let (samples, rate) = store.audio(id)?;
         let root = self.root().ok_or("Zend's data folder isn't known")?;
         std::fs::create_dir_all(&root).map_err(|e| e.to_string())?;
@@ -676,6 +682,9 @@ impl Service {
             self.recording["text"] = json!(take.text());
             self.recording["warning"] = json!(take.warning.map(|d| d.as_secs()));
             self.recording["login"] = json!(take.login);
+            if take.dropped > 0 {
+                self.recording["dropped"] = json!(take.dropped);
+            }
         }
         // Ended by itself (the limit, a microphone that went): saved as if stopped.
         if take.ended.is_some() {
@@ -722,6 +731,9 @@ impl Service {
                     if take.primary {
                         take.primary = false;
                         self.recording = json!({"phase":"saved", "id": take.memo, "ended": take.ended.and_then(end_name)});
+                        if take.dropped > 0 {
+                            self.recording["dropped"] = json!(take.dropped);
+                        }
                     }
                 }
             }

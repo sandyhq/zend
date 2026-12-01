@@ -263,6 +263,21 @@ local function recorder(): Node
 				literal = true,
 			}),
 		}),
+		-- Audio lost because the computer fell behind: said while it records
+		-- and once it's saved.
+		ui.show(function(): boolean
+			local r = recording()
+			return (r.dropped or 0) > 0 and (r.phase == "recording" or r.phase == "saved")
+		end, ds.Text {
+			id = "ideas-dropped",
+			function(): string
+				return locale.s("ideas.recording.dropped")
+			end,
+			style = "caption",
+			tone = "accent",
+			wrap = true,
+			literal = true,
+		}),
 	}
 end
 

@@ -510,12 +510,23 @@ impl Service {
     }
     /// The composer put segment `index` of recording `serial` in its
     /// draft (`None`: all its words are there, or it had none).
+    /// The draft has segment `index`'s words; `None`: every segment whose
+    /// words this recording handed over. Never one whose text didn't come
+    /// here (a segment whose journal write failed after it was transcribed
+    /// is `Kept` to us, though its journal may say Done): it stays offered.
     fn inserted(&mut self, serial: u64, index: Option<u32>) {
         if serial != self.serial {
             return;
         }
         let Some(deliver) = &self.deliver else { return };
-        if let Err(e) = deliver(index.as_ref().map(std::slice::from_ref)) {
+        let got: Vec<u32> = match index {
+            Some(index) => vec![index],
+            None => self.seen.text.keys().copied().collect(),
+        };
+        if got.is_empty() {
+            return;
+        }
+        if let Err(e) = deliver(Some(got.as_slice())) {
             // (Not delivered: offered again at the next start, never lost.)
             eprintln!("zend-zgx: dictation couldn't note an inserted segment: {e}");
         }

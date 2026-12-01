@@ -190,7 +190,14 @@ impl Recorder {
             std::thread::Builder::new()
                 .name("voice-writer".into())
                 .spawn(move || {
-                    let result = write(&journal, source, &stop, &options, &emit);
+                    let mut source = source;
+                    let mut told = 0;
+                    let result = write(&journal, &mut source, &stop, &options, &emit, &mut told);
+                    // However it ended (the limit, a failed write), the
+                    // final count of lost samples is told before the end.
+                    if source.dropped() != told {
+                        emit.send(Event::Dropped(source.dropped()));
+                    }
                     let reason = match &result {
                         Ok(outcome) => outcome.reason,
                         Err(e) => {
@@ -307,12 +314,14 @@ impl Writer<'_> {
     }
 }
 
+/// `dropped`: the lost samples told so far.
 fn write(
     journal: &SharedJournal,
-    mut source: impl Source,
+    source: &mut impl Source,
     stop: &AtomicBool,
     options: &Options,
     emit: &Emit,
+    dropped: &mut u64,
 ) -> Result<Outcome> {
     let rate = source.rate();
     let mut resampler = resample::Stream::new(rate, journal::RATE)?;
@@ -331,7 +340,6 @@ fn write(
     let mut input = Vec::with_capacity(rate as usize);
     let mut resampled = Vec::with_capacity(rate as usize);
     let mut last_sync = Instant::now();
-    let mut dropped = 0;
     let reason = loop {
         // Seen before reading: a stop takes everything read in this round.
         let stopping = stop.load(Ordering::Acquire);
@@ -346,9 +354,9 @@ fn write(
                 break EndReason::Limit;
             }
         }
-        if source.dropped() != dropped {
-            dropped = source.dropped();
-            emit.send(Event::Dropped(dropped));
+        if source.dropped() != *dropped {
+            *dropped = source.dropped();
+            emit.send(Event::Dropped(*dropped));
         }
         if last_sync.elapsed() >= options.sync_every {
             lock(journal).sync()?;

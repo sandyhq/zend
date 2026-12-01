@@ -397,19 +397,22 @@ impl Journal {
             attempts: 0,
             delivered: false,
         });
-        match write_record(&self.dir, &record) {
-            Ok(()) => {}
+        let durable = match write_record(&self.dir, &record) {
+            Ok(()) => true,
             // The new journal is in place (it names the next segment), only
             // the folder's fsync failed: go on as cut, or the audio recorded
             // from here would go where the journal on disk no longer reads.
             Err(e) if e.renamed => {
                 self.warning = Some(format!("Recording goes on, but the disk may not keep the last cut: {:#}", e.error));
+                false
             }
             Err(e) => return Err(e.error),
-        }
+        };
         self.record = record;
-        // Tidy only: reads stop at `frames` anyway.
-        if file.set_len(at * FRAME_BYTES).is_ok() {
+        // Tidy only: reads stop at `frames` anyway. Not when the new journal
+        // may not survive a power loss: the old one, back, reads this file
+        // whole, and its tail would be gone.
+        if durable && file.set_len(at * FRAME_BYTES).is_ok() {
             let _ = file.sync_data();
         }
         self.open_frames = len - at;

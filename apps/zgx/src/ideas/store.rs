@@ -68,7 +68,16 @@ pub fn now_ms() -> i64 {
         .map_or(0, |d| d.as_millis() as i64)
 }
 
-/// `bytes` at `path`, whole or not at all.
+/// Make the renames in `dir` durable: without it a power loss can undo one.
+fn sync_dir(dir: &Path) -> std::io::Result<()> {
+    #[cfg(unix)]
+    std::fs::File::open(dir)?.sync_all()?;
+    #[cfg(not(unix))]
+    let _ = dir;
+    Ok(())
+}
+
+/// `bytes` at `path`, whole or not at all, durable on return.
 fn write_whole(path: &Path, bytes: &[u8]) -> std::io::Result<()> {
     let name = path.file_name().and_then(|n| n.to_str()).unwrap_or("idea");
     let next = path.with_file_name(format!(".{name}.{}.part", std::process::id()));
@@ -76,7 +85,8 @@ fn write_whole(path: &Path, bytes: &[u8]) -> std::io::Result<()> {
         let mut file = std::fs::File::create(&next)?;
         file.write_all(bytes)?;
         file.sync_all()?;
-        std::fs::rename(&next, path)
+        std::fs::rename(&next, path)?;
+        sync_dir(path.parent().unwrap_or(Path::new(".")))
     })();
     if result.is_err() {
         let _ = std::fs::remove_file(&next);
@@ -124,11 +134,23 @@ impl Store {
         ideas
     }
 
-    pub fn get(&self, id: &str) -> Option<Idea> {
+    /// The idea `id`: `None` when there's no such record; a record that
+    /// can't be read or parsed is an error, never "gone".
+    pub fn get(&self, id: &str) -> Result<Option<Idea>, String> {
         if !valid_id(id) {
-            return None;
+            return Ok(None);
         }
-        serde_json::from_slice(&std::fs::read(self.record(id)).ok()?).ok()
+        let bytes = match std::fs::read(self.record(id)) {
+            Ok(bytes) => bytes,
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(None),
+            Err(e) => return Err(format!("Couldn't read the idea: {e}")),
+        };
+        serde_json::from_slice(&bytes).map(Some).map_err(|e| format!("Couldn't read the idea: {e}"))
+    }
+
+    /// The memo's audio file is on disk (its record naming one isn't enough).
+    pub fn has_audio(&self, idea: &Idea) -> bool {
+        idea.audio.as_ref().is_some_and(|f| f.strip_suffix(".wav").is_some_and(valid_id) && self.dir.join(f).is_file())
     }
 
     pub fn put(&self, idea: &Idea) -> Result<(), String> {
@@ -180,7 +202,11 @@ impl Store {
         if !valid_id(id) {
             return Err("Not an idea".into());
         }
-        if let Some(idea) = self.get(id).filter(|i| i.audio.is_some()) {
+        // (An unreadable record is made again from the journal, which holds
+        // its audio and words.)
+        if let Ok(Some(idea)) = self.get(id)
+            && self.has_audio(&idea)
+        {
             return Ok(idea);
         }
         let list: Vec<(u32, u64)> = lock(journal).segments().iter().map(|s| (s.index, s.frames)).collect();
@@ -206,7 +232,8 @@ impl Store {
             let file = file.into_inner().map_err(|e| e.to_string())?;
             file.sync_all().map_err(|e| e.to_string())?;
             drop(file);
-            std::fs::rename(&next, &path).map_err(|e| e.to_string())
+            std::fs::rename(&next, &path).map_err(|e| e.to_string())?;
+            sync_dir(&self.dir).map_err(|e| e.to_string())
         })();
         if let Err(e) = written {
             let _ = std::fs::remove_file(&next);
@@ -227,7 +254,7 @@ impl Store {
 
     /// A memo's audio, as recorded.
     pub fn audio(&self, id: &str) -> Result<(Vec<f32>, u32), String> {
-        let idea = self.get(id).ok_or("This idea is gone")?;
+        let idea = self.get(id)?.ok_or("This idea is gone")?;
         let file = idea.audio.ok_or("This idea has no recording")?;
         let bytes = std::fs::read(self.dir.join(file)).map_err(|e| format!("Couldn't read the recording: {e}"))?;
         wav::decode(&bytes)
@@ -236,7 +263,7 @@ impl Store {
     /// The idea and its audio. The record goes first: a crash between the
     /// two leaves a stray file, never a memo without its audio.
     pub fn delete(&self, id: &str) -> Result<(), String> {
-        let idea = self.get(id).ok_or("This idea is gone")?;
+        let idea = self.get(id)?.ok_or("This idea is gone")?;
         std::fs::remove_file(self.record(id)).map_err(|e| format!("Couldn't delete the idea: {e}"))?;
         if let Some(file) = idea.audio.filter(|f| f.strip_suffix(".wav").is_some_and(valid_id)) {
             let _ = std::fs::remove_file(self.dir.join(file));
@@ -290,7 +317,7 @@ mod tests {
         let store = Store::open(tmp.path().to_path_buf()).unwrap();
         assert!(!valid_id("../x"));
         assert!(!valid_id(""));
-        assert!(store.get("../../etc/passwd").is_none());
+        assert!(matches!(store.get("../../etc/passwd"), Ok(None)));
         assert!(store.delete("../x").is_err());
         std::fs::write(tmp.path().join("broken.json"), b"{not json").unwrap();
         store.add_text("kept").unwrap();
