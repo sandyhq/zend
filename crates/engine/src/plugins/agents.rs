@@ -666,6 +666,12 @@ impl Agents {
 
     /// `plugin`'s op (`args.op`) on this device: its answer, or why not.
     pub async fn call(&self, plugin: &str, args: Json) -> Result<Json, Refused> {
+        self.call_shown(plugin, args, None).await
+    }
+
+    /// [`Self::call`] for a window that shows chat `shown` (or none): what an
+    /// op may do to one chat only while it is the one shown is decided by it.
+    pub async fn call_shown(&self, plugin: &str, args: Json, _shown: Option<&str>) -> Result<Json, Refused> {
         let grant = self
             .sink()
             .and_then(|s| s.grants(plugin))

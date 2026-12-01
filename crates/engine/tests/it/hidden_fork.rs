@@ -1088,3 +1088,178 @@ async fn hidden_fork_preflight_same_as_run() {
     assert_eq!(w.core.hidden_forks.preflight("src").await, Ok(()));
     w.core.shutdown().await;
 }
+
+
+// ---- Improve prompt's plugin ops (P8) ----
+
+/// Plugins by name: "improver" holds `prompts.improve`, "reader" also
+/// `messages.read`, "reads" only `messages.read`, "nobody" nothing.
+struct Plugins;
+
+impl zend_engine::plugins::agents::Sink for Plugins {
+    fn grants(&self, plugin: &str) -> Option<zend_engine::plugins::agents::Grant> {
+        let allowed: &[&str] = match plugin {
+            "improver" => &["prompts.improve"],
+            "reader" => &["prompts.improve", "messages.read"],
+            "reads" => &["messages.read"],
+            _ => &[],
+        };
+        Some(zend_engine::plugins::agents::Grant { name: plugin.into(), allowed: allowed.iter().map(|s| s.to_string()).collect() })
+    }
+    fn to_window(&self, _: &str, _: &str, _: &str, _: Value) {}
+    fn to_service(&self, _: &str, _: &str, _: &str, _: Value) -> futures::future::BoxFuture<'static, Result<(), String>> {
+        Box::pin(async { Ok(()) })
+    }
+}
+
+fn agents(w: &World) -> zend_engine::plugins::agents::Agents {
+    let agents = w.core.plugins.agents().clone();
+    agents.set_sink(Arc::new(Plugins));
+    agents
+}
+
+fn improve(chat: &str, draft: &str) -> Value {
+    json!({ "op": "improve_prompt", "chat": chat, "draft": draft })
+}
+
+#[tokio::test]
+async fn improve_prompt_op_replies() {
+    let w = World::new();
+    w.source().await;
+    let agents = agents(&w);
+    w.replies(json!([{"match": "tighten", "text": "rewrote: {message}"}]));
+    let from = w.lines("commands.log").len();
+    let available = agents.call_shown("improver", json!({ "op": "improve_prompt_available", "chat": "src" }), Some("src")).await;
+    assert!(available.is_ok(), "{available:?}");
+    assert!(w.hidden_launches().is_empty(), "available starts nothing");
+    let text = agents.call_shown("improver", improve("src", "tighten this prompt"), Some("src")).await.unwrap();
+    let text = text.as_str().expect("the reply's text").to_owned();
+    // The draft sits in a fixed instruction, and the reply is the primitive's text.
+    assert!(text.starts_with("rewrote: "), "{text}");
+    assert!(text.contains("tighten this prompt"), "{text}");
+    assert!(text.len() > "rewrote: tighten this prompt".len() + 40, "a fixed instruction around the draft: {text}");
+    let prompts = w.prompts_since(from);
+    assert_eq!(prompts.len(), 1, "{prompts:?}");
+    assert!(prompts[0]["message"].as_str().unwrap().contains("tighten this prompt"));
+    // A draft of exactly 20,000 bytes still runs.
+    w.replies(json!([{"match": "aaaa", "text": "ok"}]));
+    let draft = "a".repeat(20_000);
+    assert_eq!(agents.call_shown("improver", improve("src", &draft), Some("src")).await.unwrap(), json!("ok"));
+    w.core.shutdown().await;
+}
+
+#[tokio::test]
+async fn improve_prompt_op_draft_too_long() {
+    let w = World::new();
+    w.source().await;
+    let agents = agents(&w);
+    let from = w.lines("commands.log").len();
+    // Bytes, not characters: 10,001 of two bytes are 20,002.
+    for draft in ["a".repeat(20_001), "é".repeat(10_001)] {
+        let refused = agents.call_shown("improver", improve("src", &draft), Some("src")).await.unwrap_err();
+        assert_eq!(refused.reason, "too_long", "{refused:?}");
+    }
+    assert!(w.hidden_launches().is_empty(), "nothing ran");
+    assert!(w.prompts_since(from).is_empty(), "no prompt reached Pi");
+    assert!(!w.core.hidden_forks.running("src"));
+    let empty = agents.call_shown("improver", improve("src", "  "), Some("src")).await.unwrap_err();
+    assert_eq!(empty.reason, "bad_call", "{empty:?}");
+    w.core.shutdown().await;
+}
+
+#[tokio::test]
+async fn improve_prompt_op_cancel() {
+    let w = Arc::new(World::new());
+    w.source().await;
+    let agents = agents(&w);
+    w.replies(json!([{"match": "slowly", "text": "late", "delayMs": 4000}]));
+    let run = {
+        let agents = agents.clone();
+        tokio::spawn(async move { agents.call_shown("improver", improve("src", "do it slowly"), Some("src")).await })
+    };
+    tokio::time::timeout(Duration::from_secs(10), async {
+        while !w.lines("commands.log").iter().any(|c| c["type"] == "prompt" && c["message"].as_str().is_some_and(|m| m.contains("slowly"))) {
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+    })
+    .await
+    .unwrap();
+    let cancelled = agents.call_shown("improver", json!({ "op": "improve_prompt_cancel", "chat": "src" }), None).await.unwrap();
+    assert_eq!(cancelled["cancelled"], true, "{cancelled}");
+    let refused = tokio::time::timeout(Duration::from_secs(10), run).await.unwrap().unwrap().unwrap_err();
+    assert_eq!(refused.reason, "cancelled", "{refused:?}");
+    // Nothing running: nothing to cancel, and no error.
+    let again = agents.call_shown("improver", json!({ "op": "improve_prompt_cancel", "chat": "src" }), None).await.unwrap();
+    assert_eq!(again["cancelled"], false, "{again}");
+    w.core.shutdown().await;
+}
+
+#[tokio::test]
+async fn improve_prompt_op_refuses_device() {
+    let w = World::new();
+    w.source().await;
+    let agents = agents(&w);
+    let from = w.lines("commands.log").len();
+    for device in [json!("another-device"), json!(w.core.device_id)] {
+        for op in ["improve_prompt", "improve_prompt_available", "improve_prompt_cancel"] {
+            let mut args = improve("src", "make it better");
+            args["op"] = json!(op);
+            args["device"] = device.clone();
+            let refused = agents.call_shown("improver", args, Some("src")).await.unwrap_err();
+            assert_eq!(refused.reason, "bad_call", "{op} {device}: {refused:?}");
+            assert!(refused.message.contains("device"), "{refused:?}");
+        }
+    }
+    assert!(w.hidden_launches().is_empty());
+    assert!(w.prompts_since(from).is_empty());
+    // A chat on another device is refused with the primitive's own reason.
+    w.core.workspace.create_chat("elsewhere", None, Some("another-device"), Some(pi_config()), None).unwrap();
+    let refused = agents.call_shown("improver", improve("elsewhere", "make it better"), Some("elsewhere")).await.unwrap_err();
+    assert_eq!(refused.reason, "remote_unpaired", "{refused:?}");
+    w.core.shutdown().await;
+}
+
+#[tokio::test]
+async fn improve_prompt_op_needs_permission() {
+    let w = World::new();
+    w.source().await;
+    let agents = agents(&w);
+    let from = w.lines("commands.log").len();
+    for plugin in ["nobody", "reads"] {
+        for op in ["improve_prompt", "improve_prompt_available", "improve_prompt_cancel"] {
+            let mut args = improve("src", "make it better");
+            args["op"] = json!(op);
+            let refused = agents.call_shown(plugin, args, Some("src")).await.unwrap_err();
+            assert_eq!(refused.reason, "not_allowed", "{plugin} {op}: {refused:?}");
+            assert!(refused.message.contains("prompts.improve"), "{refused:?}");
+        }
+    }
+    assert!(w.hidden_launches().is_empty());
+    assert!(w.prompts_since(from).is_empty());
+    w.core.shutdown().await;
+}
+
+#[tokio::test]
+async fn improve_prompt_op_only_shown_chat() {
+    let w = World::new();
+    w.source().await;
+    let agents = agents(&w);
+    w.replies(json!([{"match": "polish", "text": "polished"}]));
+    let from = w.lines("commands.log").len();
+    let available = json!({ "op": "improve_prompt_available", "chat": "src" });
+    // Not the chat the window shows, and no `messages.read`: refused, nothing runs.
+    for shown in [None, Some("other")] {
+        let refused = agents.call_shown("improver", improve("src", "polish this"), shown).await.unwrap_err();
+        assert_eq!(refused.reason, "not_shown", "{shown:?}: {refused:?}");
+        let refused = agents.call_shown("improver", available.clone(), shown).await.unwrap_err();
+        assert_eq!(refused.reason, "not_shown", "{shown:?}: {refused:?}");
+    }
+    assert!(w.hidden_launches().is_empty());
+    assert!(w.prompts_since(from).is_empty());
+    // The shown chat runs.
+    assert_eq!(agents.call_shown("improver", improve("src", "polish this"), Some("src")).await.unwrap(), json!("polished"));
+    // A plugin that may also read messages needs no shown chat.
+    assert_eq!(agents.call_shown("reader", improve("src", "polish this"), None).await.unwrap(), json!("polished"));
+    assert_eq!(agents.call("reader", improve("src", "polish this")).await.unwrap(), json!("polished"));
+    w.core.shutdown().await;
+}
