@@ -94,6 +94,8 @@ Risks: the owner's own Pi extensions load in the fork (they define part of the p
 - yes to the proposal at a952f270: owner, 2026-12-01: "Yes to these generations as planned: Projects view, Improve prompt, Suggest titles. P3: Yes, change it. feat/dev-runner into main before the rest: Yes, merge it once its self-tests pass. Push the branches to github.com/sandyhq/zend and open draft PRs: Yes. Forks of sessions hosted on another device (AI server): Yes. Live cache checks: Up to $0.50 per run. Suggest titles extras: Regenerate button, One retry on a malformed reply, Conflict notice when you renamed meanwhile."
 - yes to the change at 84d71260: owner, 2026-12-01: "Forks of sessions hosted on another device (AI server): Yes"
 
+- yes to the change at fd4d74ea: owner, 2026-12-01: "Yes (recommended)"
+
 <!-- - yes to the proposal at <sha>: owner, <date>: "<words>" -->
 
 ## Where it stands
