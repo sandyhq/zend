@@ -3,16 +3,18 @@
 // Loaded before every other extension Zend adds; each tool call, built-in,
 // Zend's, a plugin's or one of the owner's extensions', is refused before it
 // runs, and `terminate` ends the agent after that batch with no follow-up
-// request. Should a Pi ever start another turn after a refused batch, the
-// guard aborts it there.
+// request. The fork is one request: every compaction is cancelled (it would
+// rewrite the prefix; the run ends as too big), and any turn after the
+// first (a follow-up after a refused batch, an auto-retry) is aborted.
+// All of it holds in this process only: no setting of the owner's changes.
 export default function (pi) {
-  let refused = false;
-  pi.on("agent_start", () => { refused = false; });
+  let turns = 0;
   pi.on("tool_call", () => {
-    refused = true;
     return {block: true, reason: "This is a hidden fork: it runs no tools. Answer in text.", terminate: true};
   });
+  pi.on("session_before_compact", () => ({cancel: true}));
   pi.on("turn_start", (_event, ctx) => {
-    if (refused) ctx.abort();
+    turns += 1;
+    if (turns > 1) ctx.abort();
   });
 }

@@ -434,9 +434,10 @@ pub mod methods {
     pub const APPLY_UPDATE: &str = "ApplyUpdate";
     /// One hidden fork of a chat, its reply text and raw usage
     /// (`{chatId, instruction, timeoutMs?, maxBytes?}` → `{text, usage, ms}`):
-    /// the measurement probe (improve-prompt D9). This device's owner token
-    /// alone, never an agent's, a peer's or a phone's, and only while the
-    /// engine started with `ZEND_HIDDEN_FORK_PROBE=1`.
+    /// the measurement probe (improve-prompt D9). The owner token only (no
+    /// agent, peer or phone token; a process running as the owner can still
+    /// read that token from disk): the env gate keeps it off normal engines,
+    /// served only while the engine started with `ZEND_HIDDEN_FORK_PROBE=1`.
     pub const HIDDEN_FORK_PROBE: &str = "HiddenForkProbe";
     /// Device-local agent CLI update lifecycle. The stream emits the complete
     /// ordered status list initially and after every transition.

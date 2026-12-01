@@ -357,3 +357,157 @@ async fn hidden_run_guard_loaded() {
     assert_eq!(out["abortsAfter"], 1, "{out}");
     assert_eq!(out["tools"], 0, "the guard adds no tool: the prefix stays");
 }
+
+// Review fixes (step 4 triage: HF5, HF8, HF1 at startup).
+
+/// Whether `pid` still runs (a zombie, waiting on its parent, does not).
+fn alive(pid: i32) -> bool {
+    match std::fs::read_to_string(format!("/proc/{pid}/stat")) {
+        Ok(stat) => !stat.rsplit(')').next().unwrap_or("").trim_start().starts_with('Z'),
+        // SAFETY: signal 0 only checks that the process exists.
+        Err(_) => unsafe { libc::kill(pid, 0) == 0 },
+    }
+}
+
+fn plugin_server(mode: &str, log: &Path) -> McpServer {
+    McpServer {
+        name: "plugin-focus".into(),
+        command: "node".into(),
+        args: vec![fixture("pi-hidden-test.mjs").display().to_string(), mode.into(), log.display().to_string()],
+        env: Default::default(),
+        http: None,
+    }
+}
+
+/// HF5: a plugin's server that ignores SIGTERM and the end of its input is
+/// still gone once the bridge's discovery has returned: killed and reaped
+/// before any prompt.
+#[tokio::test]
+async fn hidden_fork_bridge_reaps_a_stubborn_server() {
+    let w = World::new();
+    let server_log = w.path().join("server.log");
+    let mut req = request(w.path(), "improve", Some(w.hidden(None)));
+    req.extra_mcp = vec![plugin_server("stubborn", &server_log)];
+    w.run(req).await;
+    let launch = w.run_launch();
+    let (_, bridge) = extensions(&launch)
+        .into_iter()
+        .find(|(path, _)| path.ends_with("/zend-mcp.mjs"))
+        .expect("the plugin's bridge");
+    let out = node(w.path(), "bridge", &bridge, &launch).await;
+    assert_eq!(out["tools"][0]["name"], "plugin-focus_focus", "{out}");
+    let log = std::fs::read_to_string(&server_log).unwrap();
+    let pid: i32 = log.lines().next().and_then(|l| l.strip_prefix("start ")).unwrap().parse().unwrap();
+    assert!(!alive(pid), "the plugin's server outlived discovery: {log}");
+}
+
+/// HF5: a plugin's server whose tools/list fails fails the bridge's
+/// discovery (its session_start throws), and a hidden run whose Pi reports
+/// a failed extension before the prompt gets no prompt: it fails.
+#[tokio::test]
+async fn hidden_fork_failed_discovery_sends_no_prompt() {
+    let w = World::new();
+    let server_log = w.path().join("server.log");
+    let mut req = request(w.path(), "improve", Some(w.hidden(None)));
+    req.extra_mcp = vec![plugin_server("failing", &server_log)];
+    w.run(req).await;
+    let launch = w.run_launch();
+    let (_, bridge) = extensions(&launch)
+        .into_iter()
+        .find(|(path, _)| path.ends_with("/zend-mcp.mjs"))
+        .expect("the plugin's bridge");
+    let out = node(w.path(), "bridge", &bridge, &launch).await;
+    assert!(out["startFailed"].as_str().is_some_and(|e| e.contains("no tools today")), "{out}");
+    w.take("commands.log");
+
+    std::fs::write(w.path().join("work/extension-error"), "").unwrap();
+    let started = harness(w.path()).run(request(w.path(), "improve", Some(w.hidden(None))), controls()).await;
+    let failed = match started {
+        Err(error) => error.to_string(),
+        Ok(stream) => {
+            let events: Vec<_> = tokio::time::timeout(Duration::from_secs(20), stream.collect::<Vec<_>>()).await.unwrap();
+            assert!(!events.iter().any(|e| matches!(e, Ok(AgentEvent::TextDelta { .. }))), "{events:?}");
+            format!("{events:?}")
+        }
+    };
+    assert!(failed.contains("extension"), "{failed}");
+    let commands = w.take("commands.log");
+    assert!(!kinds(&commands).contains(&"prompt".to_string()), "{commands:?}");
+}
+
+/// HF8: the guard cancels every compaction and aborts any turn after the
+/// fork's first (an auto-retry's), in the fork's own process.
+#[tokio::test]
+async fn hidden_fork_guard_stops_compaction_and_retry() {
+    let w = World::new();
+    w.run(request(w.path(), "improve", Some(w.hidden(None)))).await;
+    let launch = w.run_launch();
+    let loaded = extensions(&launch);
+    let out = node(w.path(), "limits", &loaded[0].1, &launch).await;
+    assert_eq!(out["compact"]["cancel"], true, "{out}");
+    assert_eq!(out["abortsFirst"], 0, "{out}");
+    assert_eq!(out["abortsRetry"], 1, "{out}");
+}
+
+/// HF1: an interrupt while the fork's Pi is still opening its copy ends
+/// that Pi and everything it started (here a process in a session of its
+/// own), and the run returns no stream.
+#[tokio::test]
+async fn hidden_fork_interrupt_during_startup_reaps_the_tree() {
+    let w = World::new();
+    std::fs::write(w.path().join("work/slow-open"), "30").unwrap();
+    let interrupt = CancellationToken::new();
+    let mut c = controls();
+    c.interrupt = interrupt.clone();
+    let harness = harness(w.path());
+    let run = harness.run(request(w.path(), "improve", Some(w.hidden(None))), c);
+    let orphans = w.path().join("work/orphans.log");
+    let watch = async {
+        loop {
+            if let Some(pid) = std::fs::read_to_string(&orphans).ok().and_then(|t| t.lines().next().and_then(|l| l.parse::<i32>().ok())) {
+                tokio::time::sleep(Duration::from_millis(100)).await;
+                interrupt.cancel();
+                return pid;
+            }
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
+    };
+    let (started, orphan) = tokio::time::timeout(Duration::from_secs(20), futures::future::join(run, watch))
+        .await
+        .expect("an interrupted startup returns");
+    assert!(started.is_err(), "an interrupted startup opens no stream");
+    let pi = w.take("launches.log").last().unwrap()["pid"].as_i64().unwrap() as i32;
+    assert!(!alive(pi), "the fork's Pi is reaped");
+    assert!(!alive(orphan), "what the fork's Pi started is gone");
+}
+
+/// HF8 (lead): the fork's copy gains only its one turn: the source's
+/// entries as they were, then the instruction's user message and what
+/// answered it; no compaction, context edit or other entry.
+#[tokio::test]
+async fn hidden_fork_copy_gains_only_the_turn() {
+    let w = World::new();
+    let events = w.run(request(w.path(), "improve", Some(w.hidden(None)))).await;
+    assert_eq!(reply(&events), "reply:improve");
+    let kept: Vec<PathBuf> = std::fs::read_dir(&w.scope)
+        .unwrap()
+        .flatten()
+        .map(|e| e.path())
+        .filter(|p| p.is_file() && p.extension().is_some_and(|x| x == "jsonl"))
+        .collect();
+    assert_eq!(kept.len(), 1, "{kept:?}");
+    let lines = |file: &Path| -> Vec<Value> {
+        std::fs::read_to_string(file).unwrap().lines().map(|l| serde_json::from_str(l).unwrap()).collect()
+    };
+    let source = lines(&w.source);
+    let fork = lines(&kept[0]);
+    assert_ne!(fork[0]["id"], source[0]["id"], "the fork is a session of its own");
+    assert_eq!(fork[1..source.len()], source[1..], "the source's entries, as they were");
+    let added = &fork[source.len()..];
+    assert!(added.iter().all(|e| e["type"] == "message"), "only messages: {added:?}");
+    let users: Vec<&Value> = added.iter().filter(|e| e["message"]["role"] == "user").collect();
+    assert_eq!(users.len(), 1, "{added:?}");
+    assert_eq!(added[0]["message"]["role"], "user");
+    assert_eq!(users[0]["message"]["content"][0]["text"], "improve");
+    assert_eq!(added.last().unwrap()["message"]["role"], "assistant");
+}

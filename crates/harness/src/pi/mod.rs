@@ -9,7 +9,7 @@ mod sessions;
 mod ui;
 
 use crate::{
-    Harness, HarnessError, RunControls,
+    CancellationToken, HIDDEN_FORK_ENV, HIDDEN_FORK_TOO_BIG, Harness, HarnessError, RunControls,
     process::{Stdio, owned::Child},
 };
 use async_trait::async_trait;
@@ -157,11 +157,24 @@ impl PiHarness {
         native: &zend_proto::NativeFork,
         store: &sessions::Store,
         sandbox: Option<&crate::sandbox::Sandbox>,
+        interrupt: &CancellationToken,
     ) -> Result<(PathBuf, String), String> {
         let host = sessions::Store::new(self.session_store.clone(), self.agent_dir.clone());
-        let source = host
-            .locate(&native.session_id)
-            .map_err(|e| format!("this host keeps no session {}: {e}", native.session_id))?;
+        // A hidden fork forks the copy its caller took of the source (the
+        // caller's snapshot, made while the source was held still), never
+        // the file the source's own runs keep writing.
+        let source = match &native.hidden {
+            Some(_) => {
+                let file = PathBuf::from(&native.session_file);
+                if !file.is_absolute() || !file.is_file() {
+                    return Err(format!("the hidden fork's source {} is no file", file.display()));
+                }
+                file
+            }
+            None => host
+                .locate(&native.session_id)
+                .map_err(|e| format!("this host keeps no session {}: {e}", native.session_id))?,
+        };
         let bytes = fork::read_file(&source).map_err(|e| format!("reading the source: {e}"))?;
         let (header, _) = fork::parse(&bytes)?;
         if header["id"] != native.session_id.as_str() {
@@ -194,6 +207,9 @@ impl PiHarness {
             .map_err(|e| e.to_string())?;
         let made = tokio::time::timeout(Duration::from_secs(60), async {
             let mut backlog = vec![];
+            if interrupt.is_cancelled() {
+                return Err(HarnessError::Protocol("interrupted while making the fork".into()));
+            }
             let named = |state: &Value, what: &str| {
                 state["sessionFile"]
                     .as_str()
@@ -222,8 +238,13 @@ impl PiHarness {
                     Ok(cut)
                 }
             }
-        })
-        .await;
+        });
+        // An interrupt ends the copy's Pi here, reaped with all it started,
+        // never by dropping it.
+        let made = tokio::select! {
+            made = made => made,
+            _ = interrupt.cancelled() => Ok(Err(HarnessError::Protocol("interrupted while making the fork".into()))),
+        };
         process.shutdown(self.kill_grace).await;
         let made = match made {
             Ok(Ok(file)) => file,
@@ -591,10 +612,16 @@ impl Harness for PiHarness {
         // the fork copies through; failing that, fresh with the history.
         let mut fork_fallback = None;
         let mut fork_made = None;
+        let interrupt = controls.interrupt.clone();
+        if hidden.is_some() {
+            // Marks the fork's Pi for the owner's own extensions (they still
+            // run, ADR 0009): what they do there is theirs to skip.
+            request.env.insert(HIDDEN_FORK_ENV.into(), "1".into());
+        }
         if let Some(native) = request.fork_from.take()
             && request.resume.is_none()
         {
-            match self.native_fork(&request, &native, &store, sandbox.as_ref()).await {
+            match self.native_fork(&request, &native, &store, sandbox.as_ref(), &interrupt).await {
                 Ok((file, session)) => {
                     args = vec!["--session".into(), file.display().to_string()];
                     fork_made = Some((file, session, native.fallback_prompt));
@@ -631,6 +658,9 @@ impl Harness for PiHarness {
                 hidden.as_ref(),
             )
         };
+        if hidden.is_some() && interrupt.is_cancelled() {
+            return Err(HarnessError::Protocol("interrupted while starting".into()));
+        }
         let mut process = spawn(&args, &request)?;
         // Frames Pi sent while the fork's session was checked, for the run.
         let mut early = vec![];
@@ -638,11 +668,19 @@ impl Harness for PiHarness {
         // else the fork goes (only the file this run made) and the run
         // starts fresh with the history.
         if let Some((file, session, fallback)) = fork_made {
-            let opened = tokio::time::timeout(
-                Duration::from_secs(120),
-                process.query(json!({"type":"get_state"}), &mut early),
-            )
-            .await;
+            let opened = tokio::select! {
+                opened = tokio::time::timeout(
+                    Duration::from_secs(120),
+                    process.query(json!({"type":"get_state"}), &mut early),
+                ) => opened,
+                // A hidden fork interrupted while its Pi opens the copy: that
+                // Pi and all it started are ended and reaped before the run
+                // returns, never left to a drop.
+                _ = interrupt.cancelled(), if hidden.is_some() => {
+                    process.shutdown(self.kill_grace).await;
+                    return Err(HarnessError::Protocol("interrupted while starting".into()));
+                }
+            };
             let same = |named: Option<&str>| {
                 named.and_then(|f| Path::new(f).canonicalize().ok()) == file.canonicalize().ok()
             };
@@ -668,6 +706,20 @@ impl Harness for PiHarness {
                 }
                 process = spawn(&args, &request)?;
             }
+        }
+        // A hidden fork's extensions finished their `session_start` before
+        // Pi answered (its tools listed, its plugins' servers gone): one
+        // that failed there fails the run, before any prompt.
+        if hidden.is_some()
+            && let Some(failed) = early.iter().find(|frame| frame["type"] == "extension_error")
+        {
+            process.shutdown(self.kill_grace).await;
+            return Err(HarnessError::Protocol(format!(
+                "a hidden fork's extension failed ({} on {}): {}",
+                failed["extensionPath"].as_str().unwrap_or("?"),
+                failed["event"].as_str().unwrap_or("?"),
+                failed["error"].as_str().unwrap_or("?"),
+            )));
         }
         let hidden_run = hidden.is_some();
         let (tx, rx) = mpsc::channel(256);
@@ -742,6 +794,9 @@ impl Harness for PiHarness {
                 });
             }
             runner.process.shutdown(kill_grace).await;
+            // Its extension files go with the process, before the run's end
+            // is told: a hidden fork's are in its scope.
+            runner.process._scratch = None;
             let _ = runner.finish().await;
         });
         Ok(
@@ -1338,6 +1393,21 @@ impl Runner {
         self.finish().await
     }
     async fn frame(&mut self, frame: Value) -> Result<(), HarnessError> {
+        // A hidden fork is one request on the source's prefix: a compaction
+        // would rewrite it, a retry would make a second request. The guard
+        // cancels both in Pi; either reported ends the run here too.
+        if self.hidden {
+            match string(&frame, "type") {
+                "compaction_start" => return Err(HarnessError::Protocol(HIDDEN_FORK_TOO_BIG.into())),
+                "auto_retry_start" => {
+                    return Err(HarnessError::Protocol(format!(
+                        "a hidden fork does not retry: {}",
+                        frame["errorMessage"].as_str().unwrap_or("its request failed")
+                    )));
+                }
+                _ => {}
+            }
+        }
         if frame["type"] == "queue_update" {
             let queue: Vec<String> = frame["steering"]
                 .as_array()
@@ -1714,7 +1784,7 @@ mod tests {
             fallback_prompt: String::new(),
             ..Default::default()
         };
-        let (file, _) = pi.native_fork(&request, &native, &store, None).await.unwrap();
+        let (file, _) = pi.native_fork(&request, &native, &store, None, &crate::CancellationToken::new()).await.unwrap();
         assert!(file.starts_with(state.join("sessions")), "{}", file.display());
         assert!(store.admits(&file));
         let text = std::fs::read_to_string(&file).unwrap();
@@ -1792,7 +1862,7 @@ mod tests {
             fallback_prompt: String::new(),
             ..Default::default()
         };
-        assert!(pi.native_fork(&request, &native, &store, None).await.is_err());
+        assert!(pi.native_fork(&request, &native, &store, None, &crate::CancellationToken::new()).await.is_err());
         assert_eq!(leftovers(), Vec::<String>::new());
 
         // The host's own session, but its Pi names a file outside its
@@ -1804,7 +1874,7 @@ mod tests {
         std::fs::write(&victim, session).unwrap();
         std::fs::write(work.join("report-file"), victim.display().to_string()).unwrap();
         let native = zend_proto::NativeFork { session_file: source.display().to_string(), ..native };
-        assert!(pi.native_fork(&request, &native, &store, None).await.is_err());
+        assert!(pi.native_fork(&request, &native, &store, None, &crate::CancellationToken::new()).await.is_err());
         assert_eq!(std::fs::read_to_string(&victim).unwrap(), session, "the named file kept");
         assert_eq!(std::fs::read_to_string(&source).unwrap(), session);
         assert_eq!(leftovers(), Vec::<String>::new());

@@ -38,12 +38,18 @@ impl ScratchDir {
     /// only aids debugging; the pid and a process-local counter keep concurrent
     /// runs of the same adapter apart.
     pub(crate) fn new(label: &str) -> std::io::Result<Self> {
+        Self::new_in(&std::env::temp_dir(), label)
+    }
+
+    /// [`Self::new`], in `parent` instead of the temp folder (a hidden
+    /// fork's scope: what it writes goes with the scope).
+    pub(crate) fn new_in(parent: &Path, label: &str) -> std::io::Result<Self> {
         let label: String = label
             .chars()
             .map(|c| if c.is_ascii_alphanumeric() { c } else { '-' })
             .collect();
         loop {
-            let path = std::env::temp_dir().join(format!(
+            let path = parent.join(format!(
                 "zend-{label}-{}-{}",
                 std::process::id(),
                 NEXT_SCRATCH.fetch_add(1, Ordering::Relaxed)

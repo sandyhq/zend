@@ -58,7 +58,9 @@ pub(super) fn configure_hidden(
     run: &zend_proto::HiddenRun,
     extras: &[zend_proto::McpServer],
 ) -> Result<ScratchDir, HarnessError> {
-    let scratch = ScratchDir::new("pi-hidden")?;
+    // In the run's scope: the startup sweep that removes a killed engine's
+    // scopes removes these files too.
+    let scratch = ScratchDir::new_in(std::path::Path::new(&run.scope), "pi-hidden")?;
     let guard = scratch.path().join("zend-guard.mjs");
     std::fs::write(&guard, include_str!("guard.mjs"))?;
     cmd.arg("--extension").arg(guard);
