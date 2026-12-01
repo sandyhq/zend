@@ -184,6 +184,43 @@ test("Projects view P4: a child counts in its own project, not its parent's", fu
 	expect(app:error()).to_be_nil()
 end)
 
+test("Projects view P4: a project whose only chat stands under a parent elsewhere keeps its header and counts", function()
+	local app = open("cosmos_only_child_asks")
+	-- Sketch the API is all Cosmos has, standing under Fix the build in
+	-- Atlas and waiting on you: Cosmos keeps its header, with the count.
+	expect(shows(app, "Cosmos")).to_be(true)
+	expect(says((counts(app, "Cosmos")))).to_be("waits 1 failed 0 done 0 woke 0")
+	expect(says((counts(app, "Atlas")))).to_be("waits 0 failed 0 done 0 woke 0")
+	local list = seq(app, { "Atlas", "Fix the build", "Sketch the API", "Write the docs", "Cosmos" })
+	local i, _ = at(list, "Fix the build")
+	local j, _ = at(list, "Sketch the API")
+	local k, _ = at(list, "Write the docs")
+	expect(i < j and j < k).to_be(true)
+	-- (Folded, the header still counts it.)
+	app:click(`{SIDE} >> role:button "Cosmos"`)
+	app:frames(60)
+	expect(says((counts(app, "Cosmos")))).to_be("waits 1 failed 0 done 0 woke 0")
+	expect(app:error()).to_be_nil()
+end)
+
+test("Projects view P4: a pinned or hand-sectioned chat counts in its own project's header", function()
+	local app = open("cosmos_child_asks")
+	expect(says((counts(app, "Cosmos")))).to_be("waits 1 failed 0 done 0 woke 0")
+	-- Pinned: out of its group's rows, still its project's chat.
+	change(app, function(now)
+		now.places.pinned = { "k1" }
+	end)
+	expect(says((counts(app, "Cosmos")))).to_be("waits 1 failed 0 done 0 woke 0")
+	expect(says((counts(app, "Atlas")))).to_be("waits 0 failed 0 done 0 woke 0")
+	-- In a section of yours.
+	change(app, function(now)
+		now.places.pinned = {}
+		now.places.sections = { { id = "sec1", name = "Work", sessions = { "k1" } } }
+	end)
+	expect(says((counts(app, "Cosmos")))).to_be("waits 1 failed 0 done 0 woke 0")
+	expect(app:error()).to_be_nil()
+end)
+
 test("Projects view P4: the counts follow a status change in place", function()
 	local app = open("mixed_states")
 	local before, id = counts(app, "Atlas")
