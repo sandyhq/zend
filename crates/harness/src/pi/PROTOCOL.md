@@ -92,17 +92,26 @@ by definition; verified against 1.7.0 and 0.85.1 by
 scripts/check/pi-tool-block.sh) keeps the staging folder, the kept file and
 Pi's own `--session-dir` inside its `scope`; its store writes no index entry
 (`Store::unindexed`); it never sends `set_steering_mode` (Pi persists it in
-its global settings) and never takes its prompt as a Pi command; it refuses a
-sandbox and a resume. Its extensions (`mcp::configure_hidden`): first
+its global settings) and never takes its prompt as a Pi command: the
+prompt is literal, sent as text, never rendered as a native invocation, and
+the engine refuses one starting with `/` (`invalid_instruction`); it refuses a
+sandbox and a resume. Its Pi gets `ZEND_HIDDEN_FORK=1`, and its scratch files
+live in the scope. It is one prompt, one answer: the harness ends the run on
+the first `compaction_start` (as too big), `auto_retry_start` or
+`extension_error`, and stops Pi; an interrupt during the copy or the startup
+reaps every process the fork started. Its extensions (`mcp::configure_hidden`): first
 `guard.mjs`, whose `tool_call` hook answers every call (built-in, Zend's, a
 plugin's, the owner's extensions') with `{block: true, terminate: true}`
 before it runs (extensions.md: `terminate` ends the agent after a batch of
-only terminating results) and whose `turn_start` aborts a turn after a refused
-batch (alone, either keeps both versions to one request); then Zend's bridge
+only terminating results), whose `turn_start` aborts every turn after the
+first (alone, either keeps both versions to one request), and whose
+`session_before_compact` cancels (Pi 1.7.0 has no per-process switch for
+compaction or retry: its setters save the owner's global settings); then Zend's bridge
 from the snapshot file `zend_tools` (`ZEND_PI_MCP={"snapshot":…}`: no server
 process, no token; `RunRequest::mcp` is dropped), then each plugin server's
-bridge with `hidden: true` (initialize, `tools/list`, stop, at
-`session_start`, before the first prompt). Every tool stays registered
+bridge with `hidden: true` (initialize, `tools/list`, stop and wait for its
+exit, killing it after a grace, at `session_start`, before the first prompt;
+a failed listing fails the run). Every tool stays registered
 exactly as a normal run registers it, so the request's tool list and system
 prompt equal the source's; each `execute` throws.
 
