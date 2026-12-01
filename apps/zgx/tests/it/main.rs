@@ -7,6 +7,7 @@
 mod android_gates;
 mod android_tls_keys;
 mod archived_list;
+mod chat_drafts;
 mod chat_drop;
 mod chat_paste;
 mod chat_window;
