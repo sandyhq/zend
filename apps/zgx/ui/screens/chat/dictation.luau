@@ -56,6 +56,16 @@ local function valid(p: any): boolean
 	local a, b = el:selection_bytes()
 	return a == p.a and b == p.b
 end
+-- The editor of the composer bound as `id` ("main": the window's), or nil
+-- while none is mounted (screens/chat/store's `replace` edits through it).
+function M.editor_of(id: string): any
+	for _, b in bindings do
+		if b.id == id then
+			return b.editor:peek()
+		end
+	end
+	return nil
+end
 function M.cancel()
 	local capturing = pending ~= nil or M.active:peek()
 	pending = nil

@@ -2003,6 +2003,15 @@ ui.command {
 		ui.state("test_comment_id", ""):set(id)
 	end,
 }
+-- The draft rewritten whole, as a plugin's `zend.compose_replace` has it
+-- (screens/plugins hands it to `store.replace`).
+ui.command {
+	id = "plugin_replace_draft",
+	title = "A plugin replaces the draft",
+	run = function()
+		store.replace("Better words")
+	end,
+}
 -- Two comments a plugin left on a diff (Git's Changes, through
 -- `zend.compose_comment`; screens/plugins hands them on as this does): a
 -- range of the changed file's lines with its code, and an old line.

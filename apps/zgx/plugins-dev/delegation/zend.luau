@@ -70,6 +70,12 @@
 --       what arrives: { from = { id, name }, data, at }      ("devices")
 --   zend.open(route)    "home", { session = id }, { settings = page } ("navigate")
 --   zend.compose(text)  text into the message box, for you to send   ("compose")
+--   zend.draft()        the message box's text in the chat shown, as a
+--                        string; reactive in a build                    ("draft")
+--   zend.compose_replace(text)
+--                        the whole draft replaced, as one edit in the box
+--                        (one Ctrl+Z brings the old text back); at most
+--                        20,000 bytes, a longer text is refused         ("draft")
 --   zend.compose_comment { file, line, note, to?, side?, snippet?, key?, session? }
 --                        a review comment chip on a session's draft, sent as
 --                        Zend's review comments block (file:line, the note,
@@ -127,19 +133,9 @@ type Item = { kind: string, id: string, label: string, run: (context: any) -> ()
 
 local made: { [string]: any } = {}
 
-return function(id: string): any
-	-- In the plugin's service (service.luau, run headless by the engine on
-	-- each device), the engine's own helpers: zend.serve, zend.tool,
-	-- zend.every, zend.on_stop, zend.emit, zend.run, zend.fetch,
-	-- zend.notify, zend.sleep, zend.task, zend.store, zend.json,
-	-- zend.device (see the guide's "Services").
-	local service = (_G :: any).zend_service
-	if service then
-		return service(id)
-	end
-	if made[id] then
-		return made[id]
-	end
+-- The window's helpers for plugin `id` (the function this file returns
+-- makes them once per id).
+local function build(id: string)
 	local prefix = `plugin.{id}`
 	local M = {}
 
@@ -266,7 +262,7 @@ return function(id: string): any
 		elseif name == "panel_branch" or name == "panel_details" then
 			-- The session, by its id: its device, branch and folder as its
 			-- record holds them ("sessions.read"; the folder "files.read"'s).
-			local sid = if type(value) == "table" then value.session else nil
+			local sid = if type(value) == "table" then (value :: any).session else nil
 			if type(sid) ~= "string" then
 				return nil
 			end
@@ -279,7 +275,7 @@ return function(id: string): any
 		elseif name == "panel" then
 			-- Plain data, and what can be done with it: a tab of this
 			-- plugin's own ("panel.tabs").
-			local panel = value
+			local panel: any = value
 			-- (A session's panel, or a page's: a plugin's page has its own.)
 			local session, page = panel.session, panel.page
 			panel.open_tab = function(tab: { kind: string, title: string, icon: string?, data: any? })
@@ -401,7 +397,7 @@ return function(id: string): any
 				if ok then
 					return ui.div { ref = here, w_full = p.fill, h_full = p.fill, node }
 				end
-				if type(node) == "table" and getmetatable(node) == NEED then
+				if type(node) == "table" and getmetatable(node :: any) == NEED then
 					ui.invoke(`{prefix}.problem`, { need = node.need, at = p.at })
 				else
 					ui.invoke(`{prefix}.problem`, { error = tostring(node), at = p.at })
@@ -457,7 +453,7 @@ return function(id: string): any
 				ui.invoke(`{prefix}.problem`, { error = "a slot is added to, not replaced", at = p.at })
 				return
 			end
-			local ok, why = pcall(ui.contribute, slot, Guard {})
+			local ok, why = pcall(ui.contribute :: any, slot, Guard {})
 			if not ok then
 				ui.invoke(`{prefix}.problem`, { error = tostring(why), at = p.at })
 			end
@@ -474,7 +470,7 @@ return function(id: string): any
 			end
 			-- A place zgx refuses (a list's row, say) is said as this
 			-- plugin's problem; its other places stand.
-			local ok, why = pcall(ui.contribute, spec)
+			local ok, why = pcall(ui.contribute :: any, spec)
 			if not ok then
 				ui.invoke(`{prefix}.problem`, { error = tostring(why), at = p.at })
 			end
@@ -673,7 +669,7 @@ return function(id: string): any
 		return ui.call(`{prefix}.github_call`, { op = "repository", project = project })
 	end
 	function M.github.list(project: string?, repository: string, opts: { filter: string?, after: string?, refresh: boolean?, cached: boolean? }?): any
-		local o = opts or {}
+		local o: any = opts or {}
 		return ui.call(`{prefix}.github_call`, {
 			op = "list",
 			project = project or ui.null,
@@ -728,7 +724,7 @@ return function(id: string): any
 	-- A promise of { status, stdout, stderr }; `opts`: { cwd, stdin,
 	-- timeout } (seconds, 60 unless said, 300 at most).
 	function M.run(program: string, args: { string }?, opts: { cwd: string?, stdin: string?, timeout: number?, env: { [string]: string }? }?): any
-		local o = opts or {}
+		local o: any = opts or {}
 		return ui.call(`{prefix}.run`, { program = program, args = args or {}, cwd = o.cwd, stdin = o.stdin, timeout = o.timeout, env = o.env })
 	end
 
@@ -753,13 +749,39 @@ return function(id: string): any
 	--   local seen = zend.store("seen", {})
 	--   seen:get()      (followed where it's read)   seen:set(value)
 	local kept = ui.shared(`{prefix}.store`, {} :: any)
+	-- (An agent picturing a page of yours (`plugin_status` with `page` and
+	-- `state`) has it built apart from the window, with `state`'s values
+	-- standing in for what's kept: read by what builds for that picture
+	-- (`get` and `peek` in a page's, component's or row's build), never by
+	-- what the window shows. Nothing kept changes: a `set` of such a key
+	-- is dropped while the picture's taken.)
+	local pictured = ui.shared(`{prefix}.stage`, nil :: any)
+	local function stood_in(key: string): any
+		local now = pictured:peek()
+		local state = if type(now) == "table" then now.state else nil
+		if type(state) ~= "table" or state[key] == nil then
+			return nil
+		end
+		-- (Only the picture's nodes are given `stage`; outside a build
+		-- nothing is given, and this is the window's.)
+		local ok, there = pcall(ui.use_context, "stage", nil)
+		return if ok and there ~= nil then state[key] else nil
+	end
 	function M.store(key: string, default: any): any
 		local box = {}
 		function box.get(_self: any): any
 			local v = (kept:get() or {})[key]
+			local instead = stood_in(key)
+			if instead ~= nil then
+				return instead
+			end
 			return if v == nil then default else v
 		end
 		function box.peek(_self: any): any
+			local instead = stood_in(key)
+			if instead ~= nil then
+				return instead
+			end
 			local v = (kept:peek() or {})[key]
 			return if v == nil then default else v
 		end
@@ -988,11 +1010,11 @@ return function(id: string): any
 	end
 
 	local function publish_items()
-		local list = {}
+		local list: { any } = {}
 		for _, item in items do
 			table.insert(list, { kind = item.kind, id = item.id, label = item.label })
 		end
-		table.sort(list, function(a, b)
+		table.sort(list, function(a: any, b: any)
 			return a.id < b.id
 		end)
 		ui.invoke(`{prefix}.menus`, list)
@@ -1200,7 +1222,7 @@ return function(id: string): any
 	-- read): { { provider, account, active, plan?, fetched_at?, error?,
 	-- windows = { { label, used, remaining, resets_at? } } } }.
 	function M.usage(opts: { provider: string?, device: string? }?): any
-		local o = opts or {}
+		local o: any = opts or {}
 		return agents("usage", { provider = o.provider }, o.device)
 	end
 
@@ -1212,7 +1234,7 @@ return function(id: string): any
 	-- The saved accounts ("accounts.read"): { { provider, account, active,
 	-- switchable, email?, name?, organization?, plan? } }.
 	function M.accounts(opts: { provider: string?, device: string? }?): any
-		local o = opts or {}
+		local o: any = opts or {}
 		return agents("accounts", { provider = o.provider }, o.device)
 	end
 
@@ -1233,7 +1255,7 @@ return function(id: string): any
 	-- The chats pinned to an account ("accounts.read"): { { provider,
 	-- account, since, chat? } } (`chat` with "sessions.read").
 	function M.pins(opts: { provider: string?, device: string? }?): any
-		local o = opts or {}
+		local o: any = opts or {}
 		return agents("pins", { provider = o.provider }, o.device)
 	end
 
@@ -1376,6 +1398,20 @@ return function(id: string): any
 		ui.invoke("zend.compose.insert", text)
 	end
 
+	-- The draft in the message box of the chat shown ("draft"): its text,
+	-- as the person has typed it; in a build it changes as they type.
+	-- (Made as it's read: a plugin without "draft" has no such key.)
+	function M.draft(): string
+		return ui.shared("zend.draft", ""):get() or ""
+	end
+
+	-- The whole draft replaced by `text` ("draft"), at most 20,000 bytes: as
+	-- one edit of the box, so Ctrl+Z gives back what was there. Nothing is
+	-- sent; the person does that.
+	function M.compose_replace(text: string)
+		ui.invoke("zend.compose.replace", text)
+	end
+
 	-- A show_visual script drawn as a chat draws an agent's (zend): its
 	-- ids are this plugin's own, it reads no file.
 	function M.visual(props: { id: string, source: string, title: string? }): any
@@ -1414,6 +1450,43 @@ return function(id: string): any
 		ui.invoke(`{prefix}.toast`, text)
 	end
 
-	made[id] = M
 	return M
+end
+
+-- In a service the engine's helpers come instead: those only a service
+-- has, untyped here (the engine's prelude is theirs).
+type Service = {
+	device: any,
+	emit: any,
+	fetch: any,
+	folders: any,
+	json: any,
+	null: any,
+	on_stop: any,
+	serve: any,
+	sleep: any,
+	task: any,
+	watch: any,
+}
+
+-- What `require("./zend")(id)` gives: `zend plugin check` holds a
+-- plugin's calls to it (`zend.place { at = 5 }` is an error there).
+export type Zend = typeof(build("")) & Service
+
+return function(id: string): Zend
+	-- In the plugin's service (service.luau, run headless by the engine on
+	-- each device), the engine's own helpers: zend.serve, zend.tool,
+	-- zend.every, zend.on_stop, zend.emit, zend.run, zend.fetch,
+	-- zend.notify, zend.sleep, zend.task, zend.store, zend.json,
+	-- zend.device (see the guide's "Services").
+	local service: any = (_G :: any).zend_service
+	if service then
+		return (service :: any)(id)
+	end
+	local zend = made[id]
+	if not zend then
+		zend = build(id)
+		made[id] = zend
+	end
+	return zend
 end
