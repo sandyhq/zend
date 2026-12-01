@@ -2076,6 +2076,17 @@ local places: State<Places> = props.places or ui.use_state({ pinned = pinned_ids
 		-- none show too, where a new chat starts), their keys under `prefix`;
 		-- inside `outer`, its project or device carried (a new chat in an
 		-- inner group starts in both).
+		-- A device group's key: its name (the key it has always had, and a
+		-- saved fold's); where two devices share a name, the name and the
+		-- id, so each is its own.
+		local by_name: { [string]: number } = {}
+		for _, name in ix.device_names do
+			by_name[name] = (by_name[name] or 0) + 1
+		end
+		local function device_label(d: string): string
+			local name = ix.device_names[d] or d
+			return if (by_name[name] or 0) > 1 then `{name}#{d}` else name
+		end
 		local function level_groups(level: string, subset: { [string]: boolean }?, prefix: string, outer: Group?): { Group }
 			-- (A device the sessions don't name is nowhere a chat can start.)
 			local outer_device = if outer and outer.device and outer.device ~= UNKNOWN then outer.device else nil
@@ -2163,7 +2174,7 @@ local places: State<Places> = props.places or ui.use_state({ pinned = pinned_ids
 					-- (Inside a project's: a new chat in it, on this device.)
 					local in_project = outer ~= nil and outer.project ~= nil and d ~= UNKNOWN
 					table.insert(groups, {
-						key = `{prefix}device:{d}`,
+						key = `{prefix}device:{device_label(d)}`,
 						name = ix.device_names[d] or d,
 						device = d,
 						device_name = ix.device_names[d] or d,
