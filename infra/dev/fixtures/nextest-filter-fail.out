@@ -1,0 +1,14 @@
+{"type":"suite","event":"started","test_count":3,"nextest":{"crate":"scratch-nx","test_binary":"scratch_nx","kind":"lib"}}
+{"type":"test","event":"started","name":"scratch-nx::scratch_nx$tests::ignored_one"}
+{"type":"suite","event":"started","test_count":1,"nextest":{"crate":"scratch-nx","test_binary":"it","kind":"test"}}
+{"type":"test","event":"started","name":"scratch-nx::it$pass_plain"}
+{"type":"test","event":"started","name":"scratch-nx::scratch_nx$tests::fail_plain"}
+{"type":"test","event":"started","name":"scratch-nx::scratch_nx$tests::pass_plain"}
+{"type":"test","event":"ignored","name":"scratch-nx::scratch_nx$tests::ignored_one"}
+{"type":"test","event":"ok","name":"scratch-nx::scratch_nx$tests::pass_plain","exec_time":0.005523436}
+{"type":"suite","event":"ok","passed":1,"failed":0,"ignored":1,"measured":0,"filtered_out":5,"exec_time":0.005523436,"nextest":{"crate":"scratch-nx","test_binary":"scratch_nx","kind":"lib"}}
+{"type":"test","event":"ok","name":"scratch-nx::it$pass_plain","exec_time":0.005703468}
+{"type":"suite","event":"ok","passed":1,"failed":0,"ignored":0,"measured":0,"filtered_out":0,"exec_time":0.005703468,"nextest":{"crate":"scratch-nx","test_binary":"it","kind":"test"}}
+{"type":"suite","event":"started","test_count":3,"nextest":{"crate":"scratch-nx","test_binary":"scratch_nx","kind":"lib"}}
+{"type":"test","event":"failed","name":"scratch-nx::scratch_nx$tests::fail_plain","exec_time":0.005536646,"stdout":"\nthread 'tests::fail_plain' (770) panicked at src/lib.rs:30:9:\nplain failure\nnote: run with `RUST_BACKTRACE=1` environment variable to display a backtrace\n"}
+{"type":"suite","event":"failed","passed":0,"failed":1,"ignored":1,"measured":0,"filtered_out":6,"exec_time":0.005536646,"nextest":{"crate":"scratch-nx","test_binary":"scratch_nx","kind":"lib"}}

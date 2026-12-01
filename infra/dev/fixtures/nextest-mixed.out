@@ -1,0 +1,24 @@
+{"type":"suite","event":"started","test_count":8,"nextest":{"crate":"scratch-nx","test_binary":"scratch_nx","kind":"lib"}}
+{"type":"test","event":"started","name":"scratch-nx::scratch_nx$tests::ignored_one"}
+{"type":"test","event":"started","name":"scratch-nx::scratch_nx$tests::leaky_pass"}
+{"type":"test","event":"started","name":"scratch-nx::scratch_nx$tests::leaky_fail"}
+{"type":"test","event":"started","name":"scratch-nx::scratch_nx$tests::slow_fail"}
+{"type":"test","event":"started","name":"scratch-nx::scratch_nx$tests::pass_plain"}
+{"type":"test","event":"started","name":"scratch-nx::scratch_nx$tests::flaky_once"}
+{"type":"suite","event":"started","test_count":1,"nextest":{"crate":"scratch-nx","test_binary":"it","kind":"test"}}
+{"type":"test","event":"started","name":"scratch-nx::it$pass_plain"}
+{"type":"test","event":"started","name":"scratch-nx::scratch_nx$tests::slow_pass"}
+{"type":"test","event":"started","name":"scratch-nx::scratch_nx$tests::fail_plain"}
+{"type":"test","event":"ok","name":"scratch-nx::it$pass_plain","exec_time":0.006192357}
+{"type":"suite","event":"ok","passed":1,"failed":0,"ignored":0,"measured":0,"filtered_out":0,"exec_time":0.006192357,"nextest":{"crate":"scratch-nx","test_binary":"it","kind":"test"}}
+{"type":"test","event":"ignored","name":"scratch-nx::scratch_nx$tests::ignored_one"}
+{"type":"test","event":"ok","name":"scratch-nx::scratch_nx$tests::pass_plain","exec_time":0.007647034}
+{"type":"test","event":"ok","name":"scratch-nx::scratch_nx$tests::flaky_once#2","exec_time":0.005045735}
+{"type":"test","event":"failed","name":"scratch-nx::scratch_nx$tests::fail_plain#3","exec_time":0.005299218,"stdout":"\nthread 'tests::fail_plain' (684) panicked at src/lib.rs:30:9:\nplain failure\nnote: run with `RUST_BACKTRACE=1` environment variable to display a backtrace\n"}
+{"type":"test","event":"ok","name":"scratch-nx::scratch_nx$tests::leaky_pass","exec_time":0.207675687}
+{"type":"test","event":"failed","name":"scratch-nx::scratch_nx$tests::leaky_fail#3","exec_time":0.207857482,"stdout":"\nthread 'tests::leaky_fail' (689) panicked at src/lib.rs:56:9:\nfails and leaks\nnote: run with `RUST_BACKTRACE=1` environment variable to display a backtrace\n"}
+{"type":"test","event":"ok","name":"scratch-nx::scratch_nx$tests::slow_pass","exec_time":1.005165539}
+{"type":"suite","event":"failed","passed":4,"failed":2,"ignored":1,"measured":0,"filtered_out":0,"exec_time":1.438690695,"nextest":{"crate":"scratch-nx","test_binary":"scratch_nx","kind":"lib"}}
+{"type":"suite","event":"started","test_count":8,"nextest":{"crate":"scratch-nx","test_binary":"scratch_nx","kind":"lib"}}
+{"type":"test","event":"failed","name":"scratch-nx::scratch_nx$tests::slow_fail#3","exec_time":1.002028268,"reason":"time limit exceeded"}
+{"type":"suite","event":"failed","passed":0,"failed":1,"ignored":1,"measured":0,"filtered_out":6,"exec_time":1.002028268,"nextest":{"crate":"scratch-nx","test_binary":"scratch_nx","kind":"lib"}}

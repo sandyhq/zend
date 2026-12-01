@@ -1,0 +1,28 @@
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 0.00s
+────────────
+ Nextest run ID cdaab9c2-07b6-4228-92d9-0fef7af744ae with nextest profile: default
+    Starting 3 tests across 2 binaries (6 tests skipped)
+        PASS [   0.006s] (1/3) scratch-nx tests::pass_plain
+        PASS [   0.006s] (2/3) scratch-nx::it pass_plain
+        FAIL [   0.006s] (3/3) scratch-nx tests::fail_plain
+  output ───
+
+    running 1 test
+
+    thread 'tests::fail_plain' (770) panicked at src/lib.rs:30:9:
+    plain failure
+    note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+    test tests::fail_plain ... FAILED
+
+    failures:
+
+    failures:
+        tests::fail_plain
+
+    test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 7 filtered out; finished in 0.00s
+
+
+────────────
+     Summary [   0.007s] 3 tests run: 2 passed, 1 failed, 6 skipped
+        FAIL [   0.006s] (3/3) scratch-nx tests::fail_plain
+error: test run failed

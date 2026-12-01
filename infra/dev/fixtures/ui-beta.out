@@ -1,0 +1,4 @@
+ok   beta passes (0 ms)
+ok   shared name (0 ms)
+FAIL beta fails (/tmp/zs-beta/tests/beta.test.luau)
+     /tmp/zs-beta/tests/beta.test.luau:3: boom
