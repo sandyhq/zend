@@ -146,12 +146,19 @@ selftest() {
   yes_if "and is in the status file" grep -qx exit=7 "$base/status/selftest-a"
   ln -s "$base/zend" "$base/checkouts/linked"
   check "a symlink in the checkouts is refused" 2 r linked
+  git clone -q "$base/zend" "$base/elsewhere"; echo linked-ok > "$base/elsewhere/.git/zend-runner-checkout"; echo mine > "$base/elsewhere/untracked"
+  ln -s "$base/elsewhere" "$base/checkouts/linked-ok"
+  check "a symlink to a folder with the right marker is refused too" 2 r linked-ok
+  yes_if "the folder behind it is untouched" test -f "$base/elsewhere/untracked"
   yes_if "the shared clone behind it is untouched" bash -c '[ "$(cat "$1/zend/shared-clone-work")" = precious ] && [ "$(git -C "$1/zend" rev-parse HEAD)" = "$2" ]' _ "$base" "$sha"
   git clone -q "$base/zend" "$base/checkouts/foreign"; echo precious > "$base/checkouts/foreign/untracked"
   check "a folder that is no runner checkout (no marker) is refused" 2 r foreign
   yes_if "its files are untouched" test -f "$base/checkouts/foreign/untracked"
   mkdir "$base/checkouts/gitlink"; ln -s "$base/zend/.git" "$base/checkouts/gitlink/.git"
   check "a folder whose .git is a symlink is refused" 2 r gitlink
+  git clone -q "$base/zend" "$base/elsewhere2"; echo gitlink2 > "$base/elsewhere2/.git/zend-runner-checkout"
+  mkdir "$base/checkouts/gitlink2"; ln -s "$base/elsewhere2/.git" "$base/checkouts/gitlink2/.git"
+  check "a folder whose .git is a symlink to a marked one is refused too" 2 r gitlink2
   yes_if "the shared clone is still intact" test -f "$base/zend/shared-clone-work"
   ( exec 8> "$base/checkouts/.selftest-a.lock"; flock 8; sleep 3 ) &
   sleep 1
