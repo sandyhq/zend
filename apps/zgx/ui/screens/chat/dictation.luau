@@ -182,10 +182,11 @@ end
 local function settle(l: any)
 	if not l.done or l.used < #(M.texts:peek().items or {}) then return end
 	live = nil
-	once_in_draft("cancel", { delivered = true, serial = l.serial })
 	-- A recording whose writer failed: its words are in the draft, and it
-	-- isn't sent; what it couldn't write is offered at the next start.
+	-- isn't sent; what it couldn't write is offered at the next start. (Read
+	-- before the cancel, whose answer replaces the state.)
 	local s = M.state:peek()
+	once_in_draft("cancel", { delivered = true, serial = l.serial })
 	if s.ended == "failed" then
 		say(s.error)
 		return
