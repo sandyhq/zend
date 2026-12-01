@@ -125,7 +125,7 @@ Risks: each suggestion runs the session's own model over the whole context (Opus
 
 ## Receipts
 
-- yes to the proposal at 73b184ad: owner, 2026-12-01 (Gate 2, through the orchestrator): yes to all three generations as planned; dev runner to main first; push and draft PRs yes; live checks opt-in, up to $0.50 per run; Suggest titles extras (Regenerate, the retry, PickTitle's conflict) all three yes; "Forks of sessions hosted on another device (AI server): Yes" (folded in as round 3b).
+- yes to the proposal at 73b184ad: owner, 2026-12-01: "Yes to these generations as planned: Projects view, Improve prompt, Suggest titles. P3: Yes, change it. feat/dev-runner into main before the rest: Yes, merge it once its self-tests pass. Push the branches to github.com/sandyhq/zend and open draft PRs: Yes. Forks of sessions hosted on another device (AI server): Yes. Live cache checks: Up to $0.50 per run. Suggest titles extras: Regenerate button, One retry on a malformed reply, Conflict notice when you renamed meanwhile."
 - yes to the change at 93b6cd35: owner, 2026-12-01: "Forks of sessions hosted on another device (AI server): Yes" (remote suggestions through improve-prompt's remote slice, PickTitle forwarded to the host).
 
 ## Where it stands
