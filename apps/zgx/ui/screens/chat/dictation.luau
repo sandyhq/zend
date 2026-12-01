@@ -193,15 +193,19 @@ local function insert(l: any, b: any, item: any): boolean
 end
 -- A locked recording that's done and all in its draft: its journal is marked
 -- delivered (kept a week, not offered again), and a Send pressed meanwhile
--- goes on.
+-- goes on. All: as many texts as its state says it handed over (its last
+-- words come with "done", in either signal first), and the host marks only
+-- the `used` ones.
 local function settle(l: any)
-	if not l.done or l.used < #(M.texts:peek().items or {}) then return end
+	local s = M.state:peek()
+	local t = M.texts:peek()
+	local came = if t.serial == l.serial then #(t.items or {}) else 0
+	if not l.done or l.used < math.max(came, s.texts or 0) then return end
 	live = nil
 	-- A recording whose writer failed: its words are in the draft, and it
 	-- isn't sent; what it couldn't write is offered at the next start. (Read
 	-- before the cancel, whose answer replaces the state.)
-	local s = M.state:peek()
-	once_in_draft("cancel", { delivered = true, serial = l.serial })
+	once_in_draft("cancel", { delivered = true, serial = l.serial, used = l.used })
 	if s.ended == "failed" then
 		say(s.error)
 		return
@@ -328,6 +332,11 @@ local function recover()
 	if b == nil or b.editor:peek() == nil or b.blocked() then return end
 	ui.call("dictation.call", { op = "recover", id = o.recording.id }):after(function(r: any)
 		live = point(r.serial, b)
+		-- (Its state may have come on before this answer: all it had was
+		-- transcribed already.)
+		local s = M.state:peek()
+		if s.serial == r.serial and s.phase == "done" then live.done = true end
+		if s.serial == r.serial and (s.phase == "cancelled" or s.phase == "failed") then live = nil return end
 		pump()
 	end, function(err: any)
 		say(message(err))

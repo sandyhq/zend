@@ -922,3 +922,113 @@ fn dictation_a_hold_on_a_slow_microphone_still_transcribes_on_release() {
     assert!(text.starts_with("Voice Recording: w0"), "phases{log}: {text}");
     assert_eq!(a.error(), None);
 }
+
+
+// A tap, a few seconds of speech, a tap: the last (here the only) segment is
+// cut by the stop, so its words come after it, in the same poll as done.
+
+/// Words, each only once `release` is set (Codex answering after the stop).
+struct Late(std::sync::Arc<std::sync::atomic::AtomicBool>, u32);
+impl zend_voice::queue::Remote for Late {
+    fn transcribe(&mut self, _pcm: &[i16], _prompt: Option<&str>, _timeout: std::time::Duration) -> Result<String, zend_voice::codex::CodexError> {
+        while !self.0.load(std::sync::atomic::Ordering::Acquire) {
+            std::thread::sleep(std::time::Duration::from_millis(5));
+        }
+        self.1 += 1;
+        Ok(format!("w{}", self.1 - 1))
+    }
+}
+/// The real service on a microphone saying speech-60s.wav in real time, its
+/// words held back until `release`.
+fn real_late(root: &std::path::Path, release: std::sync::Arc<std::sync::atomic::AtomicBool>) -> (TestApp, Rc<zend_zgx::dictation::Dictation>) {
+    let mut app = TestApp::new(|r| ScriptHost::new(r, PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("ui/dictation_fixture.luau")));
+    let (samples, rate) = speech();
+    let parts = zend_zgx::dictation::Parts {
+        model: Some(root.join("model")),
+        root: Some(root.join("journals")),
+        installed: |_| true,
+        microphone: Box::new(move |_| Ok(Box::new(zend_zgx::dictation::test_mic::WavMic::new(samples.clone(), rate)) as Box<dyn zend_voice::recorder::Source>)),
+        engines: Box::new(move |_| zend_voice::queue::Engines { codex: Some(Box::new(Late(release.clone(), 0))), local: None }),
+        options: zend_voice::long::Options::default(),
+        authorize: || Ok(()),
+        login: std::sync::Arc::new(|| json!({"state":"out"})),
+    };
+    let me = zend_zgx::dictation::attach(&app.host, app.ui.downgrade(), parts, || {});
+    app.ui.scene.borrow_mut().resize(960., 700.);
+    app.frames(30);
+    assert_eq!(app.error(), None);
+    app.click("role:textbox \"Message\"");
+    app.frames(2);
+    (app, me)
+}
+/// Each journal's segments as (index, state, delivered).
+fn segments(root: &std::path::Path) -> Vec<(u64, String, bool)> {
+    let mut out = vec![];
+    for e in std::fs::read_dir(root.join("journals")).into_iter().flatten().flatten() {
+        let Ok(text) = std::fs::read_to_string(e.path().join("journal.json")) else { continue };
+        let Ok(record) = serde_json::from_str::<Json>(&text) else { continue };
+        for s in record["segments"].as_array().into_iter().flatten() {
+            out.push((s["index"].as_u64().unwrap_or(0), s["state"].to_string(), s["delivered"] == true));
+        }
+    }
+    out
+}
+
+#[test]
+fn dictation_locked_recording_last_words_after_the_stop_land_in_the_draft() {
+    let dir = tempfile::tempdir().unwrap();
+    let release = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
+    let (mut a, me) = real_late(dir.path(), release.clone());
+    tap(&mut a);
+    assert!(
+        drive(&mut a, &me, 20, |a| state(a, "dictation_log").contains(":listening*") && state(a, "dictation_seconds").parse::<f64>().unwrap_or(0.) >= 2.0),
+        "phases{}",
+        state(&a, "dictation_log")
+    );
+    tap(&mut a); // stops it
+    assert!(drive(&mut a, &me, 10, |a| state(a, "dictation_phase") == "finalizing"), "phases{}", state(&a, "dictation_log"));
+    assert_eq!(draft(&mut a), "", "no words before Codex answers");
+    // Codex answers now, while the window doesn't poll: the words and the
+    // settling come in one poll.
+    release.store(true, std::sync::atomic::Ordering::Release);
+    std::thread::sleep(std::time::Duration::from_millis(1500));
+    let mut early = None;
+    let done = drive(&mut a, &me, 20, |a| {
+        let delivered = segments(dir.path()).iter().any(|s| s.2);
+        if delivered && early.is_none() && !state(a, "dictation_draft").contains("w0") {
+            early = Some(format!("draft {:?}, journal {:?}", state(a, "dictation_draft"), segments(dir.path())));
+        }
+        state(a, "dictation_log").contains(":done") && open_journals(dir.path()) == 0 && segments(dir.path()).iter().all(|s| s.2)
+    });
+    let text = draft(&mut a);
+    assert!(text.starts_with("Voice Recording: w0"), "the last words are in the draft: {text:?}, phases{}, journal {:?}", state(&a, "dictation_log"), segments(dir.path()));
+    assert_eq!(early, None, "the journal was marked delivered before its words were in the draft");
+    assert!(done, "delivered once in the draft: {:?}, phases{}", segments(dir.path()), state(&a, "dictation_log"));
+    assert!(zend_voice::long::recoverable(&dir.path().join("journals")).is_empty(), "offered again");
+    assert_eq!(a.error(), None);
+}
+
+
+#[test]
+fn dictation_locked_last_words_after_done_still_land_then_it_settles() {
+    // The state says done (with how many texts) before the texts signal
+    // brings the last words: the composer waits for them.
+    let (mut a, heard) = at("dictation_fixture.luau", true);
+    a.click("role:textbox \"Message\"");
+    a.frames(2);
+    tap(&mut a);
+    assert!(a.wait_until(|_| ops(&heard, "lock") == 1));
+    // (As the host has it from the start: this recording's texts, none yet.)
+    texts(&a, 1, &[]);
+    let done = json!({"phase":"done", "serial":1, "locked":true, "ended":"stopped", "texts":1});
+    a.host.shared("dictation", Value::Nil).set(Value::from_json(&done.to_string()).unwrap());
+    a.frames(10);
+    let delivered = |heard: &Heard| heard.borrow().iter().filter(|o| o["op"] == "cancel" && o["delivered"] == true).cloned().collect::<Vec<Json>>();
+    assert_eq!(delivered(&heard), Vec::<Json>::new(), "delivered before its last words were in the draft");
+    texts(&a, 1, &[(0, "last words")]);
+    assert_eq!(draft(&mut a), "Voice Recording: last words");
+    assert!(a.wait_until(|_| !delivered(&heard).is_empty()), "{:?}", heard.borrow());
+    assert_eq!(delivered(&heard)[0]["used"], 1);
+    assert_eq!(ops(&heard, "inserted"), 1);
+    assert_eq!(a.error(), None);
+}

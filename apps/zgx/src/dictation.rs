@@ -569,19 +569,26 @@ impl Service {
         }
         std::fs::remove_dir_all(&dir).map_err(|e| e.to_string())
     }
-    /// The composer put segment `index` of recording `serial` in its
-    /// draft (`None`: all its words are there, or it had none).
-    /// The draft has segment `index`'s words; `None`: every segment whose
-    /// words this recording handed over. Never one whose text didn't come
-    /// here (a segment whose journal write failed after it was transcribed
-    /// is `Kept` to us, though its journal may say Done): it stays offered.
-    fn inserted(&mut self, serial: u64, index: Option<u32>) {
+    /// The draft of recording `serial` has words: segment `index`'s
+    /// (`inserted`), or, as it ends (`cancel` delivered), a held one's
+    /// (every segment it transcribed: its `final` text) or a locked one's
+    /// first `used` texts as handed over (`dictation_texts`), never more.
+    /// Never one whose text didn't come here (a segment whose journal write
+    /// failed after it was transcribed is `Kept` to us, though its journal
+    /// may say Done): it stays offered.
+    fn inserted(&mut self, serial: u64, index: Option<u32>, used: Option<usize>) {
         if serial != self.serial {
             return;
         }
         let Some(deliver) = &self.deliver else { return };
         let got: Vec<u32> = match index {
             Some(index) => vec![index],
+            // (A locked recording's texts may come after its last insert:
+            // only what the composer says it used.)
+            None if self.locked() => self.texts[..used.unwrap_or(0).min(self.texts.len())]
+                .iter()
+                .filter_map(|t| t["index"].as_u64().and_then(|i| u32::try_from(i).ok()))
+                .collect(),
             None => self.seen.text.keys().copied().collect(),
         };
         if got.is_empty() {
@@ -701,6 +708,11 @@ impl Service {
         }
         self.state["seconds"] = json!(session.seconds().floor());
         self.state["segments"] = self.seen.counts();
+        if locked {
+            // How many texts it handed over: "done" settles once that many
+            // are in the draft, whichever signal the composer hears first.
+            self.state["texts"] = json!(self.texts.len());
+        }
         if self.state["phase"] == "listening" && self.meter.record(Instant::now(), session.take_level()) {
             self.levels_changed = true;
         }
@@ -816,6 +828,12 @@ impl Dictation {
         self.host.save();
     }
     fn publish(&self) {
+        // The texts before the state: a locked recording's last words come
+        // in the poll that makes it "done" (its state counts them too).
+        let texts = self.service.borrow_mut().take_texts();
+        if let Some(texts) = texts {
+            self.texts.set(json_value(&texts));
+        }
         let now = json_value(&self.service.borrow().state);
         if self.shared.signal().with_untracked(Value::clone) != now {
             self.shared.set(now);
@@ -823,10 +841,6 @@ impl Dictation {
         let levels = self.service.borrow_mut().take_levels();
         if let Some(levels) = levels {
             self.levels.set(levels_value(&levels));
-        }
-        let texts = self.service.borrow_mut().take_texts();
-        if let Some(texts) = texts {
-            self.texts.set(json_value(&texts));
         }
     }
     /// Whether it has something to poll for.
@@ -958,7 +972,7 @@ pub fn attach(host: &ScriptHost, ui: zgx::widgets::WeakUi, parts: Parts, wake: i
                     let index = args["index"].as_u64().unwrap_or(u64::MAX);
                     if let Ok(index) = u32::try_from(index) {
                         me.save_drafts();
-                        me.service.borrow_mut().inserted(serial, Some(index));
+                        me.service.borrow_mut().inserted(serial, Some(index), None);
                     }
                     Json::Null
                 }
@@ -988,7 +1002,8 @@ pub fn attach(host: &ScriptHost, ui: zgx::widgets::WeakUi, parts: Parts, wake: i
                     if args["delivered"] == true {
                         me.save_drafts();
                         let serial = me.service.borrow().serial;
-                        me.service.borrow_mut().inserted(serial, None);
+                        let used = args["used"].as_u64().and_then(|n| usize::try_from(n).ok());
+                        me.service.borrow_mut().inserted(serial, None, used);
                     }
                     me.service.borrow_mut().cancel(discard);
                     Json::Null
