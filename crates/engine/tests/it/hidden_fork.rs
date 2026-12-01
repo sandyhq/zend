@@ -172,9 +172,13 @@ impl World {
     fn snapshot(&self, chat: &str) -> Snapshot {
         let file = self.session_file(chat);
         let listing = |dir: &std::path::Path| {
+            // The fake Pi's session folder is its working folder: the
+            // test's own control files and logs there don't count.
+            let controls = ["replies.json", "commands.log", "launches.log", "log-commands", "die-after-fork"];
             let mut names: Vec<String> = std::fs::read_dir(dir)
                 .map(|d| d.flatten().map(|e| e.file_name().into_string().unwrap()).collect())
                 .unwrap_or_default();
+            names.retain(|n| !controls.contains(&n.as_str()));
             names.sort();
             names
         };
@@ -202,7 +206,12 @@ impl World {
             let alive = std::process::Command::new("kill").args(["-0", &pid]).status().unwrap().success();
             assert!(!alive, "the hidden fork's Pi {pid} is gone");
         }
-        assert_eq!(&self.snapshot("src"), before, "chats, source session, transcript, index and session folder as before");
+        let after = self.snapshot("src");
+        assert_eq!(after.chats, before.chats, "no new chat row");
+        assert!(after.session == before.session, "the source's session file is byte-identical");
+        assert_eq!(after.transcript, before.transcript, "its transcript unchanged");
+        assert_eq!(after.index, before.index, "no session-index entry");
+        assert_eq!(after.session_folder, before.session_folder, "no staging or kept file beside the source");
         assert!(!self.core.sessions.turn_in_flight("src"));
     }
 
@@ -423,7 +432,7 @@ async fn hidden_fork_source_unchanged() {
     assert_eq!(std::fs::read(w.session_file("src")).unwrap(), before.session, "the source's session file is byte-identical");
     assert_eq!(w.snapshot("src").transcript, before.transcript, "its transcript unchanged");
     // And it runs on, on its own session, without the fork's turn.
-    w.replies(json!([{"match": "WHAT", "text": "now: {history}"}]));
+    w.replies(json!([{"match": "WHAT", "text": "reply:now: {history}"}]));
     w.turn("src", "u3", "WHAT reply:").await;
     let entries = w.core.doc_host.open("src").unwrap().doc().read_entries().unwrap();
     let last = serde_json::to_string(&entries.last().unwrap().parts).unwrap();
