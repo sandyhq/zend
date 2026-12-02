@@ -4316,8 +4316,18 @@ zend.place {
 /// `zend.compose.replace` played as the bridge plays it (a request for
 /// screens/plugins to run), a chat open and its message box focused.
 fn shell_drafting(items: Vec<Item>) -> TestApp {
+    shell_drafting_with(items, json!({})).0
+}
+
+/// `shell_drafting`, and what plugins asked of the engine's agents
+/// (`said(&heard, "agents")`), answered by op from `answer` as in
+/// `shell_with_agents`.
+fn shell_drafting_with(items: Vec<Item>, answer: serde_json::Value) -> (TestApp, Heard) {
     let path = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("ui/shell_fixture.luau");
+    let heard: Heard = Heard::default();
+    let log = heard.clone();
     let mut app = TestApp::new(move |runtime| {
+        let heard = log.clone();
         let host = super::lend_design_system(ScriptHost::new(runtime, path.clone()), &path);
         host.shared("zgx.window.size", zgx_script::window_size_value(1200., 800.));
         offline(&host);
@@ -4345,6 +4355,17 @@ fn shell_drafting(items: Vec<Item>) -> TestApp {
             for name in ["result", "ack", "menus", "toast", "problem", "open_tab", "add_page", "github_watch", "open_url", "setting_status", "cost", "store_set"] {
                 host.action(format!("plugin.{id}.{name}"), |_| {});
             }
+            let (heard, answer) = (heard.clone(), answer.clone());
+            host.async_action(format!("plugin.{id}.agents"), move |v: zgx_script::Value| {
+                let asked: serde_json::Value = serde_json::from_str(&v.to_json()).unwrap_or_default();
+                heard.borrow_mut().push(("agents".into(), asked.to_string()));
+                let reply = &answer[asked["op"].as_str().unwrap_or_default()];
+                let out = match reply["refuse"].as_str() {
+                    Some(why) => Err(why.to_string()),
+                    None => Ok(json_value(reply)),
+                };
+                async move { out }
+            });
             plugins.extend(item.plugin());
         }
         host.set_plugins(plugins);
@@ -4359,7 +4380,7 @@ fn shell_drafting(items: Vec<Item>) -> TestApp {
     assert!(app.wait_until(|app| app.find("#chat-composer >> role:textbox").is_some()), "{}", app.tree());
     app.click("#chat-composer >> role:textbox");
     app.frames(5);
-    app
+    (app, heard)
 }
 
 #[test]
@@ -4418,3 +4439,231 @@ fn compose_replace_one_undo_step() {
     assert_eq!(app.text("#replacer-seen"), "read:first draft");
     assert_eq!(app.error(), None);
 }
+
+// --- Improve prompt (plugins-dev/improve-prompt) ---
+
+/// The Functions panel of the owner's template (a Dropdown beside the
+/// composer's +, its head the slot `zend.composer.functions`), played by a
+/// plugin of the test's own placed in Zend's real composer toolbar: the
+/// panel's rows are built while it is open and gone when it closes, as there.
+fn functions_host() -> (tempfile::TempDir, Item) {
+    own_plugin(
+        "fnhost",
+        &["ui.add"],
+        r##"
+local zend = require("./zend")("fnhost")
+local Dropdown = require("@ds/dropdown")
+local Button = require("@ds/button")
+zend.place {
+    at = "#composer-toolbar",
+    after = function(): Node
+        local value = ui.use_state(nil :: string?)
+        return Dropdown {
+            value = value,
+            items = {},
+            list_when = function(): boolean
+                return false
+            end,
+            search = false,
+            width = 300,
+            bottom_up = true,
+            placement = { side = "top", align = "start", offset = 8 },
+            label = "Functions",
+            head = ui.slot("zend.composer.functions", { w_full = true, gap = "$space.1", p = "$space.1" }),
+            trigger = function(menu: any): Node
+                return Button {
+                    tone = "secondary",
+                    shape = "pill",
+                    size = "sm",
+                    label = "Functions",
+                    on_click = function()
+                        menu.toggle()
+                    end,
+                }
+            end,
+        }
+    end,
+}
+"##,
+    )
+}
+
+const OLD: &str = "fix bug";
+const NEW: &str = "Fix the bug in the parser";
+
+/// The shell with the Functions panel and the plugin loaded, a chat open;
+/// `available` is the engine's answer to `improve_prompt_available`. The draft
+/// is `draft` when it isn't empty.
+fn improving(available: serde_json::Value, draft: &str) -> (TestApp, Heard, Vec<tempfile::TempDir>) {
+    let (host_dir, host) = functions_host();
+    let answers = json!({ "improve_prompt_available": available, "improve_prompt": NEW });
+    let (mut app, heard) = shell_drafting_with(vec![host, example("improve-prompt")], answers);
+    assert_eq!(app.error(), None, "{}", app.tree());
+    assert!(app.wait_until(|app| app.find("role:button \"Functions\"").is_some()), "the Functions button: {}", app.tree());
+    if !draft.is_empty() {
+        app.type_text("#chat-composer >> role:textbox", draft);
+        app.frames(10);
+    }
+    (app, heard, vec![host_dir])
+}
+
+fn open_functions(app: &mut TestApp) {
+    app.click("role:button \"Functions\"");
+    app.frames(10);
+}
+
+/// Opens Functions, presses the plugin's row and waits for the strip.
+fn press_improve(app: &mut TestApp) {
+    open_functions(app);
+    assert!(app.wait_until(|app| app.find("#improve-row").is_some()), "its row: {}", app.tree());
+    app.click("#improve-row");
+    assert!(app.wait_until(|app| app.find("#improve-improved").is_some()), "the strip: {}", app.tree());
+}
+
+fn asked_ops(heard: &Heard) -> Vec<serde_json::Value> {
+    said(heard, "agents").iter().map(|s| serde_json::from_str(s).unwrap()).collect()
+}
+
+#[test]
+fn improve_prompt_plugin_pi_only() {
+    // A local Pi chat: the row. Another harness, or a chat on a device that
+    // isn't a paired server: no row at all (the engine says why: `not_pi`,
+    // `remote_unpaired`).
+    for (answer, row) in [
+        (json!({ "available": true }), true),
+        (json!({ "refuse": "not_pi: Only a Pi chat can be forked hidden; this one runs claude-code" }), false),
+        (json!({ "refuse": "remote_unpaired: This chat runs on another device, which is not a paired server" }), false),
+    ] {
+        let (mut app, heard, _keep) = improving(answer.clone(), OLD);
+        open_functions(&mut app);
+        assert!(
+            app.wait_until(|_| asked_ops(&heard).iter().any(|a| a["op"] == "improve_prompt_available")),
+            "it asked whether this chat can: {:?}",
+            asked_ops(&heard)
+        );
+        app.frames(20);
+        assert_eq!(app.find("#improve-row").is_some(), row, "{answer}: {}", app.tree());
+        assert_eq!(app.error(), None);
+    }
+}
+
+#[test]
+fn improve_prompt_plugin_disabled_with_reason() {
+    // Refused for another reason: the row stays, with the refusal's words,
+    // and a press asks nothing.
+    let why = "The chat is working; try again once its turn has ended";
+    let (mut app, heard, _keep) = improving(json!({ "refuse": format!("source_running: {why}") }), OLD);
+    open_functions(&mut app);
+    assert!(app.wait_until(|app| app.find("#improve-row").is_some()), "{}", app.tree());
+    assert!(app.wait_until(|app| app.text("#improve-reason").contains(why)), "the refusal's words: {}", app.tree());
+    app.click("#improve-row");
+    app.frames(20);
+    assert!(!asked_ops(&heard).iter().any(|a| a["op"] == "improve_prompt"), "a press on a disabled row asks nothing: {:?}", asked_ops(&heard));
+    assert!(app.find("#improve-strip").is_none() || app.find("#improve-improved").is_none(), "{}", app.tree());
+
+    // No draft: disabled too, and it says so.
+    let (mut app, heard, _keep) = improving(json!({ "available": true }), "");
+    open_functions(&mut app);
+    assert!(app.wait_until(|app| app.find("#improve-row").is_some()), "{}", app.tree());
+    assert!(app.wait_until(|app| !app.text("#improve-reason").is_empty()), "it says why: {}", app.tree());
+    app.click("#improve-row");
+    app.frames(20);
+    assert!(!asked_ops(&heard).iter().any(|a| a["op"] == "improve_prompt"), "{:?}", asked_ops(&heard));
+    assert_eq!(app.error(), None);
+}
+
+#[test]
+fn improve_prompt_plugin_strip_above_composer() {
+    let (mut app, heard, _keep) = improving(json!({ "available": true }), OLD);
+    press_improve(&mut app);
+    let asked = asked_ops(&heard);
+    let ask = asked.iter().find(|a| a["op"] == "improve_prompt").expect("it asked for the rewrite");
+    assert_eq!(ask["args"]["draft"], OLD, "{asked:?}");
+    assert!(ask["args"]["chat"].as_str().is_some_and(|c| !c.is_empty()), "{asked:?}");
+    assert!(app.text("#improve-original").contains(OLD), "{}", app.tree());
+    assert!(app.text("#improve-improved").contains(NEW), "{}", app.tree());
+    assert!(app.find("#improve-accept").is_some() && app.find("#improve-discard").is_some(), "{}", app.tree());
+    // Above the pill, not beside or over it.
+    let (strip, pill) = (app.bounds("#improve-strip"), app.bounds("#composer-pill"));
+    assert!(strip.width > 0. && pill.width > 0., "{strip:?} {pill:?}");
+    assert!(strip.y + strip.height <= pill.y + 0.5, "the strip's bottom at or above the pill's top: {strip:?} {pill:?}");
+    assert!(strip.x < pill.x + pill.width && pill.x < strip.x + strip.width, "the widths overlap: {strip:?} {pill:?}");
+    assert_eq!(app.error(), None);
+}
+
+#[test]
+fn improve_prompt_plugin_survives_dropdown_close() {
+    let (mut app, _heard, _keep) = improving(json!({ "available": true }), OLD);
+    press_improve(&mut app);
+    // A real click outside the panel closes it (its rows are gone)...
+    app.click("#chat-composer >> role:textbox");
+    app.frames(20);
+    assert!(app.find("#improve-row").is_none(), "the panel closed: {}", app.tree());
+    // ...and the strip stays, whole.
+    assert!(app.find("#improve-strip").is_some(), "{}", app.tree());
+    assert!(app.text("#improve-improved").contains(NEW), "{}", app.tree());
+    assert!(app.find("#improve-accept").is_some(), "{}", app.tree());
+    assert_eq!(app.error(), None);
+}
+
+#[test]
+fn improve_prompt_plugin_accept_and_undo() {
+    let (mut app, _heard, _keep) = improving(json!({ "available": true }), OLD);
+    press_improve(&mut app);
+    app.click("#improve-accept");
+    app.frames(15);
+    assert!(app.tree().contains(&format!("=\"{NEW}\"")), "the draft is the improved text: {}", app.tree());
+    assert!(app.wait_until(|app| app.find("#improve-undo").is_some()), "Undo: {}", app.tree());
+    assert!(app.find("#improve-accept").is_none(), "{}", app.tree());
+    app.click("#improve-undo");
+    app.frames(15);
+    assert!(app.tree().contains(&format!("=\"{OLD}\"")), "the original is back: {}", app.tree());
+    assert!(app.find("#improve-undo").is_none(), "{}", app.tree());
+    assert_eq!(app.error(), None);
+}
+
+#[test]
+fn improve_prompt_plugin_discard() {
+    let (mut app, _heard, _keep) = improving(json!({ "available": true }), OLD);
+    press_improve(&mut app);
+    app.click("#improve-discard");
+    app.frames(15);
+    assert!(app.find("#improve-strip").is_none(), "{}", app.tree());
+    assert!(app.tree().contains(&format!("=\"{OLD}\"")), "the draft is as it was: {}", app.tree());
+    assert!(!app.tree().contains(NEW), "{}", app.tree());
+    assert_eq!(app.error(), None);
+}
+
+#[test]
+fn improve_prompt_plugin_bound_to_chat_and_draft() {
+    // The draft changed since the press: no Accept.
+    let (mut app, _heard, _keep) = improving(json!({ "available": true }), OLD);
+    press_improve(&mut app);
+    app.type_text("#chat-composer >> role:textbox", " now");
+    app.frames(15);
+    assert!(app.find("#improve-accept").is_none(), "a changed draft offers no Accept: {}", app.tree());
+    assert!(app.find("#improve-discard").is_some(), "{}", app.tree());
+
+    // Another chat is shown: its result isn't for this draft either.
+    let (mut app, _heard, _keep) = improving(json!({ "available": true }), OLD);
+    press_improve(&mut app);
+    app.click("#shell-sidebar >> role:button \"Ship the release\"");
+    app.frames(30);
+    assert!(app.find("#improve-accept").is_none(), "another chat's result offers no Accept: {}", app.tree());
+    assert_eq!(app.error(), None);
+}
+
+#[test]
+fn improve_prompt_plugin_undo_gone_after_edit() {
+    let (mut app, _heard, _keep) = improving(json!({ "available": true }), OLD);
+    press_improve(&mut app);
+    app.click("#improve-accept");
+    app.frames(15);
+    assert!(app.wait_until(|app| app.find("#improve-undo").is_some()), "{}", app.tree());
+    app.type_text("#chat-composer >> role:textbox", "!");
+    app.frames(15);
+    assert!(app.find("#improve-undo").is_none(), "Undo is gone once the draft changed: {}", app.tree());
+    assert!(app.tree().contains(&format!("{NEW}!")), "{}", app.tree());
+    assert_eq!(app.error(), None);
+}
+
