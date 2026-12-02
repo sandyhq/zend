@@ -202,6 +202,8 @@ async function runFlow(name) {
       ZGX_ACCESSIBILITY: '0', ZGX_INSPECT_SOCKET: '1', ZGX_CLIPBOARD: 'memory',
       ZEND_ZGX_ENGINE_SPAWN: '0', ZEND_ZGX_ENGINE_PORT: String(port), ZEND_ZGX_ENGINE_DATA: dirs.data, ZEND_ZGX_PLUGIN_LOG: '1',
       ZEND_IPC_PORT: String(port), ZEND_DATA_DIR: dirs.data,
+      // Its interface from this checkout: a debug build looks where it was built (the container's /src).
+      ZEND_ZGX_UI: join(root, 'apps/zgx/ui'),
       // X client libraries this machine lacks, taken from the build container (run.sh).
       ...(existsSync(join(BIN, 'lib')) ? {LD_LIBRARY_PATH: join(BIN, 'lib')} : {})};
     const app = start('window', join(BIN, 'zend-zgx'), ['main'], {env: appEnv, log: logs.app});
