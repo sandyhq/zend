@@ -15,7 +15,7 @@ import {createServer} from 'node:net';
 import {tmpdir} from 'node:os';
 import {basename, dirname, join, resolve} from 'node:path';
 import {fileURLToPath, pathToFileURL} from 'node:url';
-import {decode} from './png.mjs';
+import {decode, encode, over} from './png.mjs';
 
 const here = dirname(fileURLToPath(import.meta.url));
 const root = resolve(here, '../../..');
@@ -38,8 +38,10 @@ const until = async (what, fn, ms = 30000, every = 200) => {
   }
 };
 
-// --- processes, each in a group of its own, ended together.
+// --- processes, each in a group of its own, ended together; on a signal
+// too (Ctrl+C, the server's runner stopping), with the scratch folder.
 const groups = [];
+const scratch = new Set();
 function start(name, cmd, args, {env, log, cwd} = {}) {
   const out = log ? openLog(log) : 'ignore';
   const child = spawn(cmd, args, {env, cwd, detached: true, stdio: ['ignore', out, out]});
@@ -48,16 +50,38 @@ function start(name, cmd, args, {env, log, cwd} = {}) {
   return child;
 }
 function openLog(path) { writeFileSync(path, ''); return openSync(path, 'a'); }
+// (Idempotent: each call ends the groups it finds and forgets them.)
 async function stopAll() {
-  for (const c of groups) { try { process.kill(-c.pid, 'SIGTERM'); } catch {} }
-  await sleep(700);
-  for (const c of groups) { try { process.kill(-c.pid, 'SIGKILL'); } catch {} }
-  groups.length = 0;
+  const now = groups.splice(0);
+  for (const c of now) { try { process.kill(c.detached === false ? c.pid : -c.pid, 'SIGTERM'); } catch {} }
+  if (now.length) await sleep(700);
+  for (const c of now) { try { process.kill(c.detached === false ? c.pid : -c.pid, 'SIGKILL'); } catch {} }
 }
+function dropScratch() {
+  for (const dir of scratch) if (!process.env.E2E_KEEP) rmSync(dir, {recursive: true, force: true});
+  scratch.clear();
+}
+let stopping = false;
+for (const [signal, code] of [['SIGINT', 130], ['SIGTERM', 143], ['SIGHUP', 129]]) {
+  process.on(signal, async () => {
+    if (stopping) return;
+    stopping = true;
+    console.error(`== ${signal}: stopping the stand-in`);
+    await stopAll();
+    dropScratch();
+    process.exit(code);
+  });
+}
+// The last word: whatever is still running when node exits goes too.
+process.on('exit', () => {
+  for (const c of groups) { try { process.kill(c.detached === false ? c.pid : -c.pid, 'SIGKILL'); } catch {} }
+});
 
 // --- the MCP server, as agents reach Zend.
 function mcpClient(env) {
   const mcp = spawn(join(BIN, 'zend-engine'), ['mcp'], {env, stdio: ['pipe', 'pipe', 'ignore']});
+  mcp.detached = false;
+  groups.push(mcp);
   const pending = new Map();
   let next = 1, buffer = '';
   mcp.stdout.on('data', d => {
@@ -100,6 +124,7 @@ async function runFlow(name) {
   rmSync(out, {recursive: true, force: true});
   mkdirSync(join(out, 'logs'), {recursive: true});
   const t = mkdtempSync(join(tmpdir(), `zend-e2e-${name}-`));
+  scratch.add(t);
   const dirs = {home: join(t, 'home'), apphome: join(t, 'apphome'), data: join(t, 'data'), agent: join(t, 'agent'),
     project: join(t, 'project'), run: join(t, 'run'), tmp: join(t, 'tmp')};
   for (const d of Object.values(dirs)) mkdirSync(d, {recursive: true, mode: 0o700});
@@ -145,7 +170,9 @@ async function runFlow(name) {
 
     const port = await freePort();
     const base = {PATH: `${PI_BIN}:${BIN}:${process.env.PATH}`, LANG: 'C.UTF-8', USER: 'e2e', LOGNAME: 'e2e', SHELL: '/bin/bash',
-      XDG_RUNTIME_DIR: dirs.run, TMPDIR: dirs.tmp};
+      XDG_RUNTIME_DIR: dirs.run, TMPDIR: dirs.tmp,
+      // No login shell for the agents' environment: the host's profiles stay out of the run.
+      ZEND_NO_LOGIN_SHELL: '1'};
     const engineEnv = {...base, HOME: dirs.home, ZEND_DATA_DIR: dirs.data, ZEND_IPC_PORT: String(port),
       PI_CODING_AGENT_DIR: dirs.agent, PI_OFFLINE: '1', PI_SKIP_VERSION_CHECK: '1'};
     start('engine', join(BIN, 'zend-engine'), ['headless'], {env: engineEnv, log: logs.engine});
@@ -222,10 +249,56 @@ async function runFlow(name) {
       throw e;
     }
 
+    // A snapshot draws one node alone (`Ui::draw`: Linux can't read the
+    // window's last frame), and a popover (a menu, the Functions panel) is
+    // drawn in a layer of its own over the window, not in its root: each
+    // popover shown is drawn alone too and put over the root's picture at
+    // its box. (The host's toasts are left out: in a stand-in that's the
+    // template preview's bar, which the person's kept template doesn't
+    // have.)
+    const withPopovers = (img, tree, root, file) => {
+      const BOX = /^(\s*)@(\d+) (.*?) ?(-?\d+(?:\.\d+)?),(-?\d+(?:\.\d+)?) (\d+(?:\.\d+)?)x(\d+(?:\.\d+)?)((?: [a-z]+)*)$/;
+      const lines = tree.split('\n').map(l => l.match(BOX)).filter(Boolean)
+        .map(m => ({indent: m[1].length, id: '@' + m[2], what: m[3], x: +m[4], y: +m[5], w: +m[6], h: +m[7],
+          hidden: / hidden\b/.test(m[8])}));
+      const top = lines.find(l => root.startsWith('@') ? l.id === root : l.what === root || l.what.startsWith(root + ' '));
+      if (!top) return img;
+      const scale = img.width / top.w;
+      let inside = null, open = null, out = img;
+      const drawn = [];
+      for (const l of lines) {
+        if (l === top) { inside = l.indent; continue; }
+        if (inside === null) continue;
+        if (l.indent <= inside) break;
+        if (open !== null && l.indent > open) continue;
+        open = null;
+        if (l.hidden || !(l.w > 0 && l.h > 0) || !/^(#\S+ )?(dialog|menu)\b/.test(l.what)) continue;
+        open = l.indent;
+        const part = file.replace(/\.png$/, `.${l.id.slice(1)}.png`);
+        const r = inspect.run('snapshot', l.id, '--out', part);
+        // One that closed between the tree and its picture (a tooltip fading)
+        // isn't in the window's picture either.
+        if (!r.ok && /doesn't show/.test(r.error ?? '')) { t.note(`popover ${l.id} ${l.what} closed before its picture`); continue; }
+        if (!r.ok || !existsSync(part)) { t.check(`a picture of the popover ${l.id}`, false, r.error ?? r.text); continue; }
+        try { out = over(out, decode(part), (l.x - top.x) * scale, (l.y - top.y) * scale); drawn.push(`${l.id} ${l.what} ${l.x},${l.y} ${l.w}x${l.h}`); }
+        catch (e) { t.check(`a picture of the popover ${l.id}`, false, e.message); }
+        rmSync(part, {force: true});
+      }
+      if (drawn.length) { writeFileSync(file, encode(out)); t.note(`popovers drawn over the window: ${drawn.join('; ')}`); }
+      return out;
+    };
+
     // The flow.
     let n = 0;
     const t = {
       chat, display, inspect,
+      /** The template the window runs (its folder's name), or null for Zend's own. */
+      template: TEMPLATE ? basename(TEMPLATE) : null,
+      /** What the mock model was asked so far: [{n, last}], oldest first. */
+      requests() {
+        if (!existsSync(logs.requests)) return [];
+        return readFileSync(logs.requests, 'utf8').split('\n').filter(Boolean).map(l => JSON.parse(l));
+      },
       ...inspect.verbs,
       step(title) {
         n += 1;
@@ -236,7 +309,9 @@ async function runFlow(name) {
         return current;
       },
       /** The picture of this step: `target` (the whole window by default)
-       *  drawn as it is now. Returns the decoded picture, or null. */
+       *  drawn as it is now, the whole window with its popovers drawn over
+       *  it. Returns the decoded picture, or null (a FAIL: every picture a
+       *  step asks for must be there). */
       shoot(target = null, suffix = '') {
         const at = target ?? inspect.rootTarget();
         const file = join(out, `${current.slug}${suffix ? '-' + suffix : ''}.png`);
@@ -244,10 +319,16 @@ async function runFlow(name) {
         const tree = inspect.run('tree', '--all', '--budget', '1000000');
         writeFileSync(join(out, 'logs', `${current.slug}${suffix ? '-' + suffix : ''}.tree.txt`), tree.text ?? tree.error ?? '');
         const r = inspect.run('snapshot', at, '--out', file);
-        if (!r.ok || !existsSync(file)) { t.note(`no picture of ${at}: ${r.error ?? r.text}`); return null; }
+        let img = null, why = r.error ?? r.text;
+        if (r.ok && existsSync(file)) {
+          try { img = decode(file); } catch (e) { why = e.message; }
+          if (img && !(img.width > 0 && img.height > 0)) { img = null; why = 'an empty picture'; }
+        }
+        if (!img) { t.check(`a picture of ${at}${suffix ? ` (${suffix})` : ''}`, false, why); return null; }
+        if (target === null) img = withPopovers(img, tree.text ?? '', at, file);
         (current.pictures ??= []).push(basename(file));
         if (!current.picture) current.picture = basename(file);
-        return decode(file);
+        return img;
       },
       check(what, ok, detail = '') {
         current.checks.push({what, ok: !!ok, detail: String(detail)});
@@ -267,18 +348,25 @@ async function runFlow(name) {
     };
     try {
       await flow.run(t);
+      // A step whose assertion failed (the flow may stop there): the window
+      // as it is now, for whoever reads why.
+      if (current?.checks.some(c => !c.ok)) { try { t.shoot(null, 'final'); } catch {} }
     } catch (e) {
       if (e instanceof SetupError) throw e;
       if (!current) t.step('flow');
       t.check(`the flow ran to its end`, false, e.message.split('\n')[0]);
       try { t.shoot(null, 'at-error'); } catch {}
     }
+    // Every step declared has its picture.
+    for (const s of steps) if (!(s.pictures ?? []).length)
+      s.checks.push({what: 'the step has a picture', ok: false, detail: 'none taken'});
   } finally {
     await stopAll();
     for (const [k, p] of Object.entries(logs)) if (existsSync(p)) copyFileSync(p, join(out, 'logs', `${k}.log`));
     writeIndex(out, record);
     if (!process.env.E2E_KEEP) rmSync(t, {recursive: true, force: true});
     else console.log(`kept ${t}`);
+    scratch.delete(t);
   }
   const failed = steps.flatMap(s => s.checks.filter(c => !c.ok).map(c => `${s.slug}: ${c.what}`));
   return {failed, record};
@@ -326,6 +414,49 @@ function makeInspect(pid, env) {
     box: inspect.box,
     state: (...a) => run('state', ...a),
     set: (name, json) => run('set', name, json),
+    /** One of a node's fields as `zgx inspect node` gives it (value: a
+     *  field's whole text, up to 200 characters; text: its own or its first
+     *  text inside), or null. */
+    field(target, key) {
+      const r = run('node', target);
+      if (!r.ok) return null;
+      if (r.data && typeof r.data === 'object' && key in r.data) return String(r.data[key]);
+      const line = (r.text ?? '').split('\n').find(l => l.startsWith(`${key}: `));
+      return line ? line.slice(key.length + 2) : null;
+    },
+    /** What a field draws, whole: its text nodes' texts (each whole, up to
+     *  400 characters), top to bottom, one line each. (Its `value` is
+     *  clipped at 200 characters, its line breaks shown as ⏎.) */
+    drawn(target) {
+      const r = run('tree', target, '--all', '--budget', '100000');
+      if (!r.ok) return null;
+      const LINE = /^\s*(@\d+) "(?:.*)" (-?\d+(?:\.\d+)?),(-?\d+(?:\.\d+)?) (\d+(?:\.\d+)?)x(\d+(?:\.\d+)?)$/;
+      const lines = (r.text ?? '').split('\n').map(l => l.match(LINE)).filter(Boolean)
+        .map(m => ({id: m[1], y: +m[3], x: +m[2]}))
+        .sort((a, b) => a.y - b.y || a.x - b.x)
+        .map(l => ((run('node', l.id).text ?? '').match(/^text: (.*)$/m) ?? [])[1] ?? '');
+      return lines.join('\n');
+    },
+    /** The text node that draws `words` inside `target` (not `target`
+     *  itself, whose name may say them without drawing them), shown, as
+     *  {id, text, box}, or null. */
+    textIn(target, words) {
+      const self = run('node', target);
+      const own = ((self.text ?? '').match(/^node: (@\d+)/m) ?? [])[1];
+      const r = run('find', `${target} >> ${JSON.stringify(words)}`);
+      if (!r.ok) return null;
+      const LINE = /^(@\d+) (.*?)(-?\d+(?:\.\d+)?),(-?\d+(?:\.\d+)?) (\d+(?:\.\d+)?)x(\d+(?:\.\d+)?)( hidden)?$/;
+      for (const l of (r.text ?? '').split('\n')) {
+        const m = l.trim().match(LINE);
+        if (!m || m[1] === own || m[7]) continue;
+        const id = m[1];
+        const text = run('node', id);
+        const said = ((text.text ?? '').match(/^text: (.*)$/m) ?? [])[1];
+        if (said !== words) continue;
+        return {id, text: said, box: {x: +m[3], y: +m[4], w: +m[5], h: +m[6]}};
+      }
+      return null;
+    },
   };
   return inspect;
 }

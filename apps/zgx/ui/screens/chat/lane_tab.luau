@@ -1055,6 +1055,9 @@ M.Tab = ui.component(function(props: { tab: any }): Node
 	-- (A split's pane, focused: the window's composer stands at its foot.)
 	local room = Dock.room(function(): number
 		return if split and focused_now() then Shared.dock_h:get() else dock_h:get()
+	end, function(): number
+		-- (A lane's own composer has no slot over it; the window's has.)
+		return if split and focused_now() then Dock.above_h:get() else 0
 	end)
 	local function lane_session(): any
 		local s = view.session:get()

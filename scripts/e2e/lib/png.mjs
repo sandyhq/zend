@@ -3,7 +3,7 @@
 // stored picture: questions a person would ask looking at it (is it see-
 // through, does a button show anything on it).
 import {readFileSync} from 'node:fs';
-import {inflateSync} from 'node:zlib';
+import {deflateSync, inflateSync} from 'node:zlib';
 
 export function decode(path) {
   const buf = readFileSync(path);
@@ -48,18 +48,31 @@ export function decode(path) {
   return {width, height, rgba: out};
 }
 
-/** Alpha over the picture's inner part (`inset` of each side left out, so
- *  rounded corners don't count): the least, and the share fully opaque. */
-export function opacity(img, inset = 0.15) {
+/** Whether the pixel at x, y lies inside a box of the picture's size with
+ *  corners rounded by `radius`, at least `margin` pixels in from its edge
+ *  (its antialiased rim left out). */
+function inside(width, height, x, y, radius, margin) {
+  const px = x + 0.5, py = y + 0.5;
+  if (px < margin || py < margin || px > width - margin || py > height - margin) return false;
+  const r = Math.min(radius, width / 2, height / 2);
+  const cx = px < r ? r : px > width - r ? width - r : px;
+  const cy = py < r ? r : py > height - r ? height - r : py;
+  return Math.hypot(px - cx, py - cy) <= r - margin;
+}
+
+/** Alpha over the whole picture up to its rounded corners (`radius`, the
+ *  box's rounding: only what lies outside that curve is left out, and the
+ *  antialiased rim of `margin` pixels): the least, and the share fully
+ *  opaque. */
+export function opacity(img, {radius = 16, margin = 1} = {}) {
   const {width, height, rgba} = img;
-  const x0 = Math.floor(width * inset), x1 = Math.ceil(width * (1 - inset));
-  const y0 = Math.floor(height * inset), y1 = Math.ceil(height * (1 - inset));
   let min = 255, opaque = 0, total = 0;
-  for (let y = y0; y < y1; y++) for (let x = x0; x < x1; x++) {
+  for (let y = 0; y < height; y++) for (let x = 0; x < width; x++) {
+    if (!inside(width, height, x, y, radius, margin)) continue;
     const a = rgba[(y * width + x) * 4 + 3];
     min = Math.min(min, a); total++; if (a === 255) opaque++;
   }
-  return {min, opaque: total ? opaque / total : 0};
+  return {min: total ? min : 0, opaque: total ? opaque / total : 0};
 }
 
 /** The part of a picture inside `box` (x, y, w, h in the picture's pixels). */
@@ -74,12 +87,16 @@ export function crop(img, box) {
 /** How much of the picture is ink: the share of its painted pixels (alpha
  *  over 0) that differ clearly (by more than `tolerance` in a channel) from
  *  its commonest colour, its background. A label drawn on a button is a few
- *  per cent; a blank one is about none. */
-export function ink(img, tolerance = 48) {
+ *  per cent; a blank one is about none. With `radius`, only the pixels
+ *  inside the box rounded by it, `margin` in from its edge, count: a
+ *  button's corners show what is behind it, which is not its label. */
+export function ink(img, {tolerance = 48, radius = null, margin = 2} = {}) {
   const {width, height, rgba} = img;
   const counts = new Map();
+  const counted = i => rgba[i * 4 + 3] >= 128 &&
+    (radius === null || inside(width, height, i % width, Math.floor(i / width), radius, margin));
   for (let i = 0; i < width * height; i++) {
-    if (rgba[i * 4 + 3] < 128) continue;
+    if (!counted(i)) continue;
     const key = ((rgba[i * 4] >> 3) << 10) | ((rgba[i * 4 + 1] >> 3) << 5) | (rgba[i * 4 + 2] >> 3);
     counts.set(key, (counts.get(key) ?? 0) + 1);
   }
@@ -88,9 +105,58 @@ export function ink(img, tolerance = 48) {
   const br = ((bg >> 10) & 31) << 3, bgG = ((bg >> 5) & 31) << 3, bb = (bg & 31) << 3;
   let painted = 0, differ = 0;
   for (let i = 0; i < width * height; i++) {
-    if (rgba[i * 4 + 3] < 128) continue;
+    if (!counted(i)) continue;
     painted++;
     if (Math.abs(rgba[i * 4] - br) > tolerance || Math.abs(rgba[i * 4 + 1] - bgG) > tolerance || Math.abs(rgba[i * 4 + 2] - bb) > tolerance) differ++;
   }
   return painted ? differ / painted : 0;
+}
+
+/** `top` drawn over `base` (source-over) with its top left at x, y. */
+export function over(base, top, x, y) {
+  const out = {width: base.width, height: base.height, rgba: Buffer.from(base.rgba)};
+  const x0 = Math.round(x), y0 = Math.round(y);
+  for (let ty = 0; ty < top.height; ty++) {
+    const by = y0 + ty;
+    if (by < 0 || by >= base.height) continue;
+    for (let tx = 0; tx < top.width; tx++) {
+      const bx = x0 + tx;
+      if (bx < 0 || bx >= base.width) continue;
+      const t = (ty * top.width + tx) * 4, b = (by * base.width + bx) * 4;
+      const a = top.rgba[t + 3] / 255;
+      if (a === 0) continue;
+      const ba = out.rgba[b + 3] / 255, oa = a + ba * (1 - a);
+      for (let c = 0; c < 3; c++)
+        out.rgba[b + c] = Math.round((top.rgba[t + c] * a + out.rgba[b + c] * ba * (1 - a)) / oa);
+      out.rgba[b + 3] = Math.round(oa * 255);
+    }
+  }
+  return out;
+}
+
+const CRC = new Int32Array(256).map((_, n) => {
+  let c = n;
+  for (let k = 0; k < 8; k++) c = c & 1 ? 0xedb88320 ^ (c >>> 1) : c >>> 1;
+  return c;
+});
+function crc32(buf) {
+  let c = -1;
+  for (const b of buf) c = CRC[(c ^ b) & 255] ^ (c >>> 8);
+  return (c ^ -1) >>> 0;
+}
+
+/** The picture as a PNG file (8-bit RGBA). */
+export function encode(img) {
+  const {width, height, rgba} = img;
+  const raw = Buffer.alloc((width * 4 + 1) * height);
+  for (let y = 0; y < height; y++) rgba.copy(raw, y * (width * 4 + 1) + 1, y * width * 4, (y + 1) * width * 4);
+  const chunk = (kind, data) => {
+    const head = Buffer.alloc(8); head.writeUInt32BE(data.length, 0); head.write(kind, 4, 'latin1');
+    const crc = Buffer.alloc(4); crc.writeUInt32BE(crc32(Buffer.concat([head.subarray(4), data])), 0);
+    return Buffer.concat([head, data, crc]);
+  };
+  const ihdr = Buffer.alloc(13);
+  ihdr.writeUInt32BE(width, 0); ihdr.writeUInt32BE(height, 4); ihdr[8] = 8; ihdr[9] = 6;
+  return Buffer.concat([Buffer.from([137, 80, 78, 71, 13, 10, 26, 10]), chunk('IHDR', ihdr),
+    chunk('IDAT', deflateSync(raw)), chunk('IEND', Buffer.alloc(0))]);
 }
