@@ -498,7 +498,7 @@ impl Inner {
         if row.device_id != self.workspace.device_id() {
             return Err(Refusal::new(
                 "remote_unpaired",
-                "This chat runs on another device, which is not a paired server",
+                "This chat runs on another device; improving works on local chats only",
             ));
         }
         let pi = HarnessId::Pi.as_str();

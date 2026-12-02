@@ -124,19 +124,33 @@ local function phase(): string
 	return if j ~= nil then j.phase else "none"
 end
 
+-- A text in a box of its own that scrolls past 160 px: all of it can be
+-- read before Accept.
 local function body(label: string, id: string, key: string): Node
 	return ui.column {
 		w_full = true,
 		gap = "$space.1",
 		quiet(label),
-		ui.text {
-			id = id,
-			field(key),
-			text_size = "$font.size.md",
-			color = "$text.primary",
-			max_h = 110,
-			overflow = "hidden",
+		ui.scroll {
+			id = id .. "-scroll",
+			w_full = true,
+			max_h = 160,
+			overscroll = "contain",
+			fade = { 8, 8 },
 			fade_overflow = true,
+			ui.column {
+				id = id .. "-body",
+				w_full = true,
+				shrink = 0,
+				ui.text {
+					id = id,
+					field(key),
+					w_full = true,
+					wrap = true,
+					text_size = "$font.size.md",
+					color = "$text.primary",
+				},
+			},
 		},
 	}
 end

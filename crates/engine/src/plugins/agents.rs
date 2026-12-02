@@ -442,6 +442,8 @@ struct Inner {
     instructions: Mutex<instructions::Store>,
     /// The engine's hidden forks, for `improve_prompt` (set once they exist).
     forks: Mutex<Option<crate::hidden_fork::HiddenForks>>,
+    /// The rewrites plugins started, each with its plugin (`improve.rs`).
+    improving: improve::Runs,
 }
 
 /// One event before it's fitted to a plugin's grants: what it says, and the
@@ -633,6 +635,7 @@ impl Agents {
                 preparing: tokio::sync::Mutex::new(()),
                 instructions: Mutex::new(instructions::Store::default()),
                 forks: Mutex::new(None),
+                improving: improve::Runs::default(),
             }),
         }
     }
@@ -846,7 +849,7 @@ impl Agents {
                 Ok(data)
             }
             "improve_prompt" | "improve_prompt_available" | "improve_prompt_cancel" => {
-                self.improve(&grant, &op, &args, shown).await
+                self.improve(plugin, &grant, &op, &args, shown).await
             }
             "" => Err(Refused::new(reason::BAD_CALL, "Say which op")),
             other => Err(Refused::new(reason::BAD_CALL, format!("\"{other}\" isn't an op"))),
