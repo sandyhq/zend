@@ -241,7 +241,7 @@ async function runFlow(name) {
         const at = target ?? inspect.rootTarget();
         const file = join(out, `${current.slug}${suffix ? '-' + suffix : ''}.png`);
         // The tree beside it, for whoever reads the picture.
-        const tree = inspect.run('tree', '--all');
+        const tree = inspect.run('tree', '--all', '--budget', '1000000');
         writeFileSync(join(out, 'logs', `${current.slug}${suffix ? '-' + suffix : ''}.tree.txt`), tree.text ?? tree.error ?? '');
         const r = inspect.run('snapshot', at, '--out', file);
         if (!r.ok || !existsSync(file)) { t.note(`no picture of ${at}: ${r.error ?? r.text}`); return null; }
@@ -303,6 +303,8 @@ function makeInspect(pid, env) {
       return m ? {x: +m[1], y: +m[2], w: +m[3], h: +m[4]} : null;
     },
     rootTarget() {
+      // The app's own root: the window's first nodes are the host's layers (toasts), drawn alone they're empty.
+      if (run('find', '#shell').ok) return '#shell';
       const first = (must('tree', '--depth', '1').text ?? '').split('\n').find(l => /^@\d+/.test(l));
       return first ? first.match(/^@\d+/)[0] : '@1';
     },
