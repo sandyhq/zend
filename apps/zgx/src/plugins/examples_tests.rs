@@ -4503,7 +4503,7 @@ fn improve_prompt_plugin_pi_only() {
     for (answer, row) in [
         (json!({ "available": true }), true),
         (json!({ "refuse": "not_pi: Only a Pi chat can be forked hidden; this one runs claude-code" }), false),
-        (json!({ "refuse": "remote_unpaired: This chat runs on another device, which is not a paired server" }), false),
+        (json!({ "refuse": "remote_unpaired: This chat runs on another device; improving works on local chats only" }), false),
     ] {
         let (mut app, heard, _keep) = improving(answer.clone(), OLD);
         open_functions(&mut app);
@@ -4631,22 +4631,29 @@ fn improve_prompt_plugin_bound_to_chat_and_draft() {
 fn improve_prompt_plugin_long_text_scrolls() {
     let draft = format!("{} ORIGINAL-END", "please fix the parser so that it reads nested lists".repeat(20));
     let improved: String = (1..=40).map(|n| format!("Step {n}: do this part of the work.\n")).collect::<String>() + "IMPROVED-END";
-    let (mut app, _heard, _keep) = improving_to(json!({ "available": true }), &draft, &improved);
-    press_improve(&mut app);
-    assert!(app.text("#improve-improved").contains("IMPROVED-END"), "{}", app.tree());
-    for (text, view) in [("#improve-original", "#improve-original-scroll"), ("#improve-improved", "#improve-improved-scroll")] {
+    // Each box in a window of its own: a wheel stays latched to the box it
+    // scrolled for a while, and the test's events come with no pause.
+    for (text, view) in [("#improve-original-body", "#improve-original-scroll"), ("#improve-improved-body", "#improve-improved-scroll")] {
+        let (mut app, _heard, _keep) = improving_to(json!({ "available": true }), &draft, &improved);
+        press_improve(&mut app);
+        // The Functions panel closed (a click back into the box), as one reads.
+        app.click("#chat-composer >> role:textbox");
+        app.frames(20);
+        assert!(app.text("#improve-improved").contains("IMPROVED-END"), "{}", app.tree());
         assert!(app.find(view).is_some(), "{text} sits in a box that scrolls: {}", app.tree());
         let (body, frame) = (app.bounds(text), app.bounds(view));
-        assert!(body.height > frame.height + 20., "{text} is longer than its box: {body:?} {frame:?}");
+        assert!(body.height > frame.height + 20., "{text} is longer than its box: {body:?} {frame:?}\n{}", app.tree());
         assert!(frame.y >= 0. && frame.y + frame.height <= 800.5, "{view} is in the window: {frame:?}");
-        app.scroll(view, 100_000.);
-        app.frames(10);
+        for _ in 0..20 {
+            app.scroll(view, 200.);
+            app.frames(3);
+        }
         let (body, frame) = (app.bounds(text), app.bounds(view));
         let bottom = body.y + body.height;
-        assert!(bottom <= frame.y + frame.height + 1. && bottom > frame.y, "{text}'s last line in view: {body:?} {frame:?}");
+        assert!(bottom <= frame.y + frame.height + 1. && bottom > frame.y, "{text}'s last line in view: {body:?} {frame:?}\n{}", app.tree());
+        assert!(app.find("#improve-accept").is_some(), "Accept is still offered: {}", app.tree());
+        assert_eq!(app.error(), None);
     }
-    assert!(app.find("#improve-accept").is_some(), "Accept is still offered: {}", app.tree());
-    assert_eq!(app.error(), None);
 }
 
 #[test]
