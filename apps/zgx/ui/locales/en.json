@@ -2418,20 +2418,31 @@
     "voice": {
       "title": "Voice",
       "terms": "speech dictation microphone model parakeet",
-      "description": "Speak into the composer. Transcription runs on this device; audio is never saved or sent.",
+      "description": "Speak into the composer. Codex transcribes with your ChatGPT login, or Parakeet on this device; a recording stays on this device until its words are in a draft.",
       "couldnt": "Voice couldn't do that",
       "microphone": "Microphone",
       "system_default": "System default",
       "disconnected": "Disconnected microphone",
       "dictation": {
         "label": "Dictation",
-        "description": "Hold the microphone, speak, and let go. You edit the words before sending.",
+        "description": "Hold the microphone and speak, or tap it to keep recording for up to 30 minutes. You edit the words before sending.",
         "needs_download": "Turning this on downloads a {total} MB speech model.",
         "downloading": "Downloading · {done} of {total} MB. Turn off to cancel."
       },
       "shortcut": {
         "label": "Shortcut",
-        "description": "Hold to talk, release to transcribe."
+        "description": "Hold to talk, release to transcribe. Tap to keep recording, press again to stop."
+      },
+      "service": {
+        "label": "Transcription",
+        "description": "Codex (ChatGPT login), falls back to Parakeet on this device"
+      },
+      "login": {
+        "label": "ChatGPT login",
+        "in": "Logged in",
+        "expires": "Logged in · expires on {date}",
+        "out": "Logged out. Run `codex login` in a terminal.",
+        "checking": "Checking…"
       },
       "model": {
         "label": "Speech model",
@@ -3121,10 +3132,30 @@
     "dictation": {
       "failed": "Dictation stopped",
       "hold": "Hold to dictate",
-      "hold_hint": "Hold the microphone or shortcut while speaking.",
+      "stop": "Stop dictation",
       "no_speech": "No speech recognized. Your draft is unchanged.",
       "transcribing": "Transcribing…",
-      "starting": "Starting…"
+      "starting": "Starting…",
+      "warning_title": "{n, plural, one {# minute} other {# minutes}} of dictation left",
+      "warning_body": "Dictation stops at 30 minutes. Everything recorded is kept.",
+      "limit_title": "Dictation stopped at 30 minutes",
+      "limit_body": "The last words are being transcribed. Tap the microphone to go on.",
+      "device_title": "The microphone went away",
+      "device_body": "What was recorded is kept and transcribed.",
+      "login_title": "Codex isn't transcribing",
+      "kept_title": "{n, plural, one {# segment} other {# segments}} kept, not transcribed",
+      "dropped_title": "Part of the recording was lost",
+      "dropped_body": "The computer fell behind the microphone, so a moment of audio is missing. The rest is kept.",
+      "retry": "Retry",
+      "segments": "{done} in · {waiting} waiting",
+      "local": "{n} on this device",
+      "kept": "{n} kept",
+      "left": "{time} left",
+      "recover_title": "An unfinished dictation",
+      "recover_body": "{length} of recording ({n, plural, one {# segment} other {# segments}}) isn't in a draft yet. Transcribe it and insert it at the cursor?",
+      "recover_insert": "Transcribe and insert",
+      "recover_discard": "Discard",
+      "recover_later": "Later"
     },
     "cloud_machine": {
       "specs": "{vcpu} vCPU · {memory} GB memory · {disk} GB disk",
@@ -4115,11 +4146,16 @@
     "delete": "Delete",
     "empty": "Nothing here yet. Write an idea or record a memo; the newest stays on top.",
     "recording": {
-      "hint": "Memos are kept as recorded, up to a minute each, and transcribed on this device.",
+      "hint": "Memos are kept as recorded, up to 30 minutes each, and transcribed while you speak.",
       "starting": "Opening the microphone…",
       "on": "Recording {time} of {max}",
       "saving": "Saving the recording…",
       "saved": "Memo saved.",
+      "saved_limit": "Memo saved: it reached the 30-minute limit and stopped.",
+      "saved_lost": "Memo saved: the microphone stopped, so it ends there.",
+      "dropped": "Part of the recording was lost: the computer fell behind the microphone. The rest is kept.",
+      "warning": "{time} left of the 30 minutes; then the memo stops and is kept.",
+      "login": "{hint}",
       "microphone": "Zend couldn't use the microphone: {error}. Check that one is connected and that Zend may use it.",
       "empty": "Nothing was recorded, so nothing was saved.",
       "save_failed": "The recording couldn't be saved: {error}"
@@ -4128,7 +4164,7 @@
       "play": "Play memo",
       "stop_playing": "Stop playing",
       "play_failed": "Couldn't play it: {error}",
-      "transcribing": "Transcribing on this device…",
+      "transcribing": "Transcribing…",
       "no_model": "No transcript: the speech model isn't on this device. The recording is kept; get the model in Settings → Voice, then transcribe it.",
       "failed": "Transcription failed: {error}. The recording is kept.",
       "not_yet": "Not transcribed yet. The recording is kept.",

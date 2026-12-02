@@ -45,7 +45,8 @@ mod carried_settings;
 mod chat;
 mod cloud;
 mod dev;
-mod dictation;
+// (pub for tests/it/dictation.rs: the real service with a test microphone.)
+pub mod dictation;
 mod completion;
 mod desktop_blur;
 mod engine;

@@ -355,8 +355,9 @@ end
 -- A pill narrower than this is short of room: the trays' rows fold their
 -- thumbnails and actions.
 local NARROW = 480
--- Dictation's limit, and when its clock warns.
-local VOICE_LIMIT, VOICE_WARN = 60, 10
+-- Dictation's limit, and when its clock warns (src/dictation.rs stops it;
+-- a dictation that says when itself, its `warning`, wins).
+local VOICE_LIMIT, VOICE_WARN = 30 * 60, 5 * 60
 
 local function read<T>(v: T | () -> T): T
 	return if type(v) == "function" then (v :: () -> T)() else v :: T
@@ -1610,8 +1611,13 @@ return ui.component(function(props: Props): Node
 		end)
 	end
 	local function clock(): string
+		if spoken and spoken.clock then return spoken.clock() end
 		local s = voice_seconds:get()
 		return `{s // 60}:{string.format("%02d", s % 60)}`
+	end
+	local function voice_warning(): boolean
+		if spoken and spoken.warning then return spoken.warning() end
+		return VOICE_LIMIT - voice_seconds:get() <= VOICE_WARN
 	end
 	-- The track, unrolling from the microphone over the controls (and, on
 	-- one line, the draft): the room it has is from the attach's right edge
@@ -1669,14 +1675,29 @@ return ui.component(function(props: Props): Node
 						-- theme, so the bar is made again as that changes.)
 						shader_params = { ui.theme.get("zend.composer.voice.ink"), { 0, 0, 0, 0 }, { 0, 0, 0, 0 }, { 0, 0, 0, 0 } },
 					},
+					-- A long recording's segments: how many are in, how many wait.
+					if spoken and spoken.detail then ui.text {
+						id = "dictation-detail",
+						spoken.detail,
+						-- one line: a status beside the clock in the voice bar, its words in the tooltip
+						truncate = true,
+						tooltip = Tooltip { spoken.detail },
+						shrink = 1,
+						min_w = 0,
+						text_size = "$font.size.xs",
+						color = function()
+							return if voice_warning() then "$warning" else "$text.secondary"
+						end,
+					} else nil,
 					ui.text {
+						id = "dictation-clock",
 						clock,
 						shrink = 0,
 						tabular = true,
 						font = "$font.mono",
 						text_size = "$font.size.xs",
 						color = function()
-							return if VOICE_LIMIT - voice_seconds:get() <= VOICE_WARN then "$warning" else "$text.secondary"
+							return if voice_warning() then "$warning" else "$text.secondary"
 						end,
 					},
 				}
@@ -2011,6 +2032,8 @@ return ui.component(function(props: Props): Node
 			end, attach),
 		},
 		voice_track(),
+		-- What dictation asks beside the composer (an unfinished recording).
+		if spoken and spoken.extra then spoken.extra() else nil,
 		ui.row {
 			on_resize = measure(trailing_seen, "w"),
 			absolute = true,
