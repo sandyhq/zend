@@ -17,8 +17,16 @@ use std::{
     },
 };
 
+pub mod codex;
+pub mod journal;
+pub mod long;
 mod play;
+pub mod queue;
+pub mod recorder;
 mod resample;
+pub mod retention;
+pub mod ring;
+pub mod segment;
 pub use play::Playback;
 
 pub const MAX_SECONDS: usize = 60;
@@ -316,6 +324,71 @@ impl Capture {
         }
         let mut samples = self.audio.samples.lock().unwrap_or_else(|e| e.into_inner());
         Ok((std::mem::take(&mut *samples), self.rate))
+    }
+}
+
+/// Seconds of audio the microphone's ring holds while the writer is busy.
+const RING_SECONDS: usize = 10;
+
+/// The microphone for long recordings ([`recorder::Recorder`]): its callback
+/// only downmixes into a lock-free ring, never locks, allocates or blocks, and
+/// has no length cap. Dropping it closes the stream.
+pub struct Microphone {
+    _stream: cpal::Stream,
+    source: ring::RingSource,
+}
+impl Microphone {
+    /// `device` is an [`InputDevice::id`]; `None` or a disconnected device
+    /// records from the system default.
+    pub fn start(device: Option<&str>) -> Result<Self> {
+        let device = input_device(device).context("No microphone available")?;
+        let config = device.default_input_config()?;
+        let rate = config.sample_rate();
+        let channels = config.channels() as usize;
+        let (mut producer, source) = ring::channel(rate, rate as usize * RING_SECONDS);
+        let failure = producer.failure();
+        let err = move |_| failure.fail();
+        macro_rules! stream {
+            ($sample:ty) => {
+                device.build_input_stream(
+                    &config.into(),
+                    move |d: &[$sample], _| producer.push_frames(d, channels),
+                    err,
+                    None,
+                )?
+            };
+        }
+        let stream = match config.sample_format() {
+            cpal::SampleFormat::I8 => stream!(i8),
+            cpal::SampleFormat::I16 => stream!(i16),
+            cpal::SampleFormat::I24 => stream!(cpal::I24),
+            cpal::SampleFormat::I32 => stream!(i32),
+            cpal::SampleFormat::I64 => stream!(i64),
+            cpal::SampleFormat::U8 => stream!(u8),
+            cpal::SampleFormat::U16 => stream!(u16),
+            cpal::SampleFormat::U24 => stream!(cpal::U24),
+            cpal::SampleFormat::U32 => stream!(u32),
+            cpal::SampleFormat::U64 => stream!(u64),
+            cpal::SampleFormat::F32 => stream!(f32),
+            cpal::SampleFormat::F64 => stream!(f64),
+            _ => bail!("Unsupported microphone format"),
+        };
+        stream.play()?;
+        Ok(Self {
+            _stream: stream,
+            source,
+        })
+    }
+}
+impl recorder::Source for Microphone {
+    fn rate(&self) -> u32 {
+        self.source.rate()
+    }
+    fn read(&mut self, out: &mut Vec<f32>) -> recorder::Status {
+        self.source.read(out)
+    }
+    fn dropped(&self) -> u64 {
+        self.source.dropped()
     }
 }
 

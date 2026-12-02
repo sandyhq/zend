@@ -245,13 +245,14 @@ local function beat()
 		if beat_gen:peek() ~= my_beat then
 			return
 		end
-		if M.on:peek() then
-			for _, c in sessions.now:peek().chats do
-				if c.sleep_until then
-					minute:set(minute:peek() + 1)
-					break
-				end
+		-- (The countdown moves in either view; only Activity sweeps.)
+		for _, c in sessions.now:peek().chats do
+			if c.sleep_until then
+				minute:set(minute:peek() + 1)
+				break
 			end
+		end
+		if M.on:peek() then
 			sweep()
 		end
 		beat()

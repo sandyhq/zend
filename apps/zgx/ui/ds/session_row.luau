@@ -25,7 +25,7 @@
 --                                         group's trunk
 --   SessionRow.pager_lead(whole)          "Show N more"'s chevron
 --   SessionRow.pager_words(says)          and its words
---   SessionRow.header_words(name, count, folded, trail?)
+--   SessionRow.header_words(name, count, folded, trail?, trail_shown?, marks?)
 --                                         a group header's name, and folded
 --                                         how many it holds
 --   SessionRow.tile(inside, badge?)       a group's tile, a badge for the most
@@ -66,6 +66,9 @@ export type Session = {
 	title: string,
 	status: status.Kind?,
 	time: (number | string)?,
+	-- The Projects view's: how soon it wakes (it's asleep), shown in the
+	-- corner in the time's place, and beside its state if it has one.
+	wake: string?,
 	agent: Mark.Name?,
 	-- An agent from the ACP registry: its harness (`acp.<id>`) and icon,
 	-- drawn in its colours (ds.AgentMark) where `agent` is a built-in mark.
@@ -186,6 +189,9 @@ end
 
 -- When it last moved, as a corner reads it.
 function M.when(s: Session): string
+	if s.wake then
+		return s.wake
+	end
 	local t = s.time
 	if type(t) == "number" then
 		return status.ago(status.since(t))
@@ -193,15 +199,32 @@ function M.when(s: Session): string
 	return t or ""
 end
 
--- Its corner at rest: its state's glyph, else how long ago it moved.
+-- Its corner at rest: its state's glyph, else how long ago it moved (or,
+-- asleep, when it wakes); asleep with a state, the wake and the glyph.
 function M.standing(cur: () -> Session): Node
 	return ui.presence(function(): string
-		return cur().status or "time"
+		local s = cur()
+		if s.status and s.wake then
+			return `{s.status}+wake`
+		end
+		return s.status or "time"
 	end, function(kind: string): Node
 		if kind == "time" then
 			return M.hint(function(): string
 				return M.when(cur())
 			end)
+		end
+		local with_wake = string.match(kind, "^(.+)%+wake$")
+		if with_wake then
+			return ui.row {
+				shrink = 0,
+				items = "center",
+				gap = "$space.1",
+				M.hint(function(): string
+					return cur().wake or ""
+				end),
+				M.state(with_wake :: status.Kind),
+			}
 		end
 		return M.state(kind :: status.Kind)
 	end)
@@ -457,13 +480,25 @@ function M.where(project: string?, device: string?, by: any): string?
 	end
 	return p or d
 end
--- Regular's second line: where it runs (`location` shown), then its branch
--- (`branch_shown`).
-function M.detail(project: string?, device: string?, branch: string?, by: any, location: boolean, branch_shown: boolean): string
+-- Regular's second line: where it runs (`location` shown), then the folder
+-- it works in when that isn't its project's (`folder`, the Projects view's;
+-- a location too), then its branch (`branch_shown`).
+function M.detail(
+	project: string?,
+	device: string?,
+	branch: string?,
+	by: any,
+	location: boolean,
+	branch_shown: boolean,
+	folder: string?
+): string
 	local parts: { string } = {}
 	local where = M.where(project, device, by)
 	if where and location then
 		table.insert(parts, where)
+	end
+	if folder and folder ~= "" and location then
+		table.insert(parts, folder)
 	end
 	if branch and branch_shown then
 		table.insert(parts, branch)
@@ -539,7 +574,9 @@ end
 -- A group header's words: its name, and folded, how many it holds (in
 -- `trail`'s place while that shows: a project's new chat under the
 -- pointer).
-function M.header_words(name: () -> string, count: () -> string, folded: () -> boolean, trail: Node?, trail_shown: (() -> boolean)?): Node
+-- (`marks`: what a project's sessions are in, open or folded, drawn before
+-- the folded count: the sidebar's counts of waits, failures, finished and woke.)
+function M.header_words(name: () -> string, count: () -> string, folded: () -> boolean, trail: Node?, trail_shown: (() -> boolean)?, marks: Node?): Node
 	return M.line(
 		FadeText {
 			name,
@@ -551,6 +588,7 @@ function M.header_words(name: () -> string, count: () -> string, folded: () -> b
 		ui.row {
 			shrink = 0,
 			items = "center",
+			marks,
 			ui.show(function(): boolean
 				return folded() and not (trail_shown ~= nil and trail_shown())
 			end, M.hint(count)),

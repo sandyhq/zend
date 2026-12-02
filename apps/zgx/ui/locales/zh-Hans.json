@@ -470,6 +470,13 @@
       "show_more": "再显示 {n} 项",
       "child_of": "子会话，属于 {title}",
       "fold_children": "折叠子会话",
+      "n_done": "{n} 已完成",
+      "count": {
+        "waits": "{n} 个在等你",
+        "failed": "{n} 个失败",
+        "done": "{n} 个已完成,未查看",
+        "woke": "{n} 个已唤醒"
+      },
       "open_children": "显示子会话",
       "new_section": "新建分区",
       "settings": "设置",
@@ -498,7 +505,8 @@
         "projects_first": "项目优先",
         "empty_projects": "空项目",
         "activity": "动态",
-        "activity_settings": "动态设置…"
+        "activity_settings": "动态设置…",
+        "projects": "项目视图"
       },
       "empty": "暂无会话",
       "resize": "调整侧边栏大小",
@@ -2410,20 +2418,31 @@
     "voice": {
       "title": "语音",
       "terms": "语音 听写 麦克风 模型 parakeet speech dictation microphone",
-      "description": "对着输入框说话。转写在本设备上完成,音频不会被保存或发送。",
+      "description": "对着输入框说话。Codex 使用你的 ChatGPT 登录转写,或在本设备上用 Parakeet 转写;录音在文字进入草稿前保存在本设备上。",
       "couldnt": "语音无法完成此操作",
       "microphone": "麦克风",
       "system_default": "系统默认",
       "disconnected": "麦克风已断开",
       "dictation": {
         "label": "听写",
-        "description": "按住麦克风说话,松开即可。发送前可以编辑文字。",
+        "description": "按住麦克风说话,或点按一下持续录音,最长 30 分钟。发送前可以编辑文字。",
         "needs_download": "开启后将下载 {total} MB 的语音模型。",
         "downloading": "正在下载 · {done} / {total} MB。关闭以取消。"
       },
       "shortcut": {
         "label": "快捷键",
-        "description": "按住说话,松开转写。"
+        "description": "按住说话,松开转写。点按一下持续录音,再按一次停止。"
+      },
+      "service": {
+        "label": "转写",
+        "description": "Codex(ChatGPT 登录),在本设备上回退到 Parakeet"
+      },
+      "login": {
+        "label": "ChatGPT 登录",
+        "in": "已登录",
+        "expires": "已登录 · {date} 到期",
+        "out": "未登录。请在终端中运行 `codex login`。",
+        "checking": "正在检查…"
       },
       "model": {
         "label": "语音模型",
@@ -3113,10 +3132,30 @@
     "dictation": {
       "failed": "听写已停止",
       "hold": "按住听写",
-      "hold_hint": "说话时请按住麦克风或快捷键。",
+      "stop": "停止听写",
       "no_speech": "未识别到语音。草稿未更改。",
       "transcribing": "正在转写…",
-      "starting": "正在启动…"
+      "starting": "正在启动…",
+      "warning_title": "听写还剩 {n, plural, other {# 分钟}}",
+      "warning_body": "听写在 30 分钟时停止。已录制的内容都会保留。",
+      "limit_title": "听写已在 30 分钟时停止",
+      "limit_body": "正在转写最后的内容。点按麦克风可继续。",
+      "device_title": "麦克风已断开",
+      "device_body": "已录制的内容会保留并转写。",
+      "login_title": "Codex 未在转写",
+      "kept_title": "{n, plural, other {# 段}}已保留,未转写",
+      "dropped_title": "部分录音已丢失",
+      "dropped_body": "电脑跟不上麦克风,缺了一小段音频。其余内容都已保留。",
+      "retry": "重试",
+      "segments": "已插入 {done} · 等待 {waiting}",
+      "local": "本设备 {n}",
+      "kept": "已保留 {n}",
+      "left": "还剩 {time}",
+      "recover_title": "未完成的听写",
+      "recover_body": "有 {length} 的录音({n, plural, other {# 段}})尚未插入草稿。要转写并插入到光标处吗?",
+      "recover_insert": "转写并插入",
+      "recover_discard": "丢弃",
+      "recover_later": "稍后"
     },
     "cloud_machine": {
       "specs": "{vcpu} vCPU · {memory} GB 内存 · {disk} GB 磁盘",
@@ -4115,11 +4154,16 @@
     "delete": "Delete",
     "empty": "Nothing here yet. Write an idea or record a memo; the newest stays on top.",
     "recording": {
-      "hint": "Memos are kept as recorded, up to a minute each, and transcribed on this device.",
+      "hint": "Memos are kept as recorded, up to 30 minutes each, and transcribed while you speak.",
       "starting": "Opening the microphone…",
       "on": "Recording {time} of {max}",
       "saving": "Saving the recording…",
       "saved": "Memo saved.",
+      "saved_limit": "Memo saved: it reached the 30-minute limit and stopped.",
+      "saved_lost": "Memo saved: the microphone stopped, so it ends there.",
+      "dropped": "部分录音已丢失:电脑跟不上麦克风。其余内容都已保留。",
+      "warning": "{time} left of the 30 minutes; then the memo stops and is kept.",
+      "login": "{hint}",
       "microphone": "Zend couldn't use the microphone: {error}. Check that one is connected and that Zend may use it.",
       "empty": "Nothing was recorded, so nothing was saved.",
       "save_failed": "The recording couldn't be saved: {error}"
@@ -4128,7 +4172,7 @@
       "play": "Play memo",
       "stop_playing": "Stop playing",
       "play_failed": "Couldn't play it: {error}",
-      "transcribing": "Transcribing on this device…",
+      "transcribing": "Transcribing…",
       "no_model": "No transcript: the speech model isn't on this device. The recording is kept; get the model in Settings → Voice, then transcribe it.",
       "failed": "Transcription failed: {error}. The recording is kept.",
       "not_yet": "Not transcribed yet. The recording is kept.",

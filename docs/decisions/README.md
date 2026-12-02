@@ -18,6 +18,7 @@ Size: easy to reverse and local, a log row; expensive to change or affecting oth
 | D10 | not recorded | A full grant is everything the client can do, minus the Never list | log line; [features.md](../features.md), "Grants by area (step 6)" and "`full` means full (6g)"; code `crates/rpc/src/peer_scope.rs` |
 | D11 | not recorded | A Pi fork starts on a copy of the source's Pi session when it can; in every other case, and on every other harness, it gets the copied history in front of the prompt | log line; [features.md](../features.md), "Native Pi fork"; plan `pi-native-fork` in zend-home-repo `plans/` |
 | D12 | not recorded | Shipped: a fork's source is read only from the session files the host's own Pi keeps (`Store::locate`), so a fork of a sandboxed chat's session falls back to the copied history | log line; `crates/harness/src/pi/mod.rs` (`native_fork`), plan `pi-native-fork`, review round 2 |
+| D13 | 2026-12-01 | Without project, a child session takes its parent's project, its device and (without cwd) the project's root folder; explicit project, standalone, Cloud and another device take none | ADR [0008](0008-a-child-takes-its-parents-project.md) |
 | D14 | 2026-12-01 | A hidden fork is no chat: a private scope, strict, Zend's tools read in the engine | ADR [0009](0009-a-hidden-fork-is-no-chat.md) |
 
 ## Open

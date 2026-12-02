@@ -200,10 +200,15 @@ local function recorder(): Node
 				if p == "starting" then
 					return locale.s("ideas.recording.starting")
 				elseif p == "recording" then
-					return locale.s("ideas.recording.on", { time = clock(r.seconds or 0), max = clock(60) })
+					return locale.s("ideas.recording.on", { time = clock(r.seconds or 0), max = clock(30 * 60) })
 				elseif p == "saving" then
 					return locale.s("ideas.recording.saving")
 				elseif p == "saved" then
+					if r.ended == "limit" then
+						return locale.s("ideas.recording.saved_limit")
+					elseif r.ended == "device_lost" or r.ended == "failed" then
+						return locale.s("ideas.recording.saved_lost")
+					end
 					return locale.s("ideas.recording.saved")
 				elseif p == "failed" then
 					if r.kind == "microphone" then
@@ -216,6 +221,63 @@ local function recorder(): Node
 				return locale.s("ideas.recording.hint")
 			end,
 		},
+		-- The words so far: the memo is transcribed while it records.
+		ui.show(function(): boolean
+			local r = recording()
+			return r.phase == "recording" and ((r.text or "") ~= "" or r.warning ~= nil or r.login ~= nil)
+		end, ui.column {
+			id = "ideas-live",
+			w_full = true,
+			gap = "$space.1",
+			ds.Text {
+				class = "idea-text idea-transcript",
+				function(): string
+					return tostring(recording().text or "")
+				end,
+				wrap = true,
+				literal = true,
+			},
+			ui.show(function(): boolean
+				return recording().warning ~= nil
+			end, ds.Text {
+				id = "ideas-limit-warning",
+				function(): string
+					local left = recording().warning or 0
+					return locale.s("ideas.recording.warning", { time = clock(left) })
+				end,
+				style = "caption",
+				tone = "accent",
+				wrap = true,
+				literal = true,
+			}),
+			ui.show(function(): boolean
+				return recording().login ~= nil
+			end, ds.Text {
+				id = "ideas-login-hint",
+				function(): string
+					return locale.s("ideas.recording.login", { hint = tostring(recording().login or "") })
+				end,
+				style = "caption",
+				tone = "secondary",
+				wrap = true,
+				literal = true,
+			}),
+		}),
+		-- Audio lost because the computer fell behind: said while it records
+		-- and once it's saved.
+		ui.show(function(): boolean
+			local r = recording()
+			return (r.dropped or 0) > 0 and (r.phase == "recording" or r.phase == "saved")
+		end, ds.Text {
+			id = "ideas-dropped",
+			function(): string
+				return locale.s("ideas.recording.dropped")
+			end,
+			style = "caption",
+			tone = "accent",
+			wrap = true,
+			literal = true,
+		}),
 	}
 end
 
@@ -231,6 +293,22 @@ local function transcript(item: any, model: boolean): Node
 	end
 	local words: string
 	if t == "transcribing" then
+		-- The words so far, if any, above the note that more is coming.
+		if item.text ~= nil and item.text ~= "" then
+			return ui.column {
+				w_full = true,
+				gap = "$space.1",
+				ds.Text { class = "idea-text idea-transcript", item.text, wrap = true, literal = true },
+				ds.Text {
+					class = "idea-status idea-transcribing",
+					locale.s("ideas.memo.transcribing"),
+					literal = true,
+					style = "caption",
+					wrap = true,
+					tone = "secondary",
+				},
+			}
+		end
 		words = locale.s("ideas.memo.transcribing")
 	elseif t == "no_model" and not model then
 		words = locale.s("ideas.memo.no_model")
