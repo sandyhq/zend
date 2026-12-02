@@ -48,12 +48,19 @@ function M.page_pad(): any
 	return ui.raw(M.FOOTER + M.GAP, "the docked composer's footer line and its gap to the foot")
 end
 
+-- The height of what a plugin shows over the composer in the slot
+-- "zend.composer.above" (a strip over the draft), its gap too: 0 with none.
+-- The plugin writes it (it is the one who measures what it drew there), so it
+-- counts in the room whichever composer the window runs, a template's own
+-- copy of screens/chat/composer included.
+M.above = ui.shared("zend.composer.above_h", 0)
+
 function M.room(height: () -> number): { foot: () -> number }
 	return {
 		-- (The viewport ends at the footer's line: what floats over it is the
-		-- composer above that.)
+		-- composer above that, and what a plugin put over the composer.)
 		foot = function(): number
-			return height() - M.FOOTER
+			return height() - M.FOOTER + (M.above:get() or 0)
 		end,
 	}
 end

@@ -62,6 +62,15 @@ export function opacity(img, inset = 0.15) {
   return {min, opaque: total ? opaque / total : 0};
 }
 
+/** The part of a picture inside `box` (x, y, w, h in the picture's pixels). */
+export function crop(img, box) {
+  const x0 = Math.max(0, Math.round(box.x)), y0 = Math.max(0, Math.round(box.y));
+  const w = Math.min(img.width - x0, Math.round(box.w)), h = Math.min(img.height - y0, Math.round(box.h));
+  const rgba = Buffer.alloc(Math.max(0, w * h) * 4);
+  for (let y = 0; y < h; y++) img.rgba.copy(rgba, y * w * 4, ((y0 + y) * img.width + x0) * 4, ((y0 + y) * img.width + x0 + w) * 4);
+  return {width: w, height: h, rgba};
+}
+
 /** How much of the picture is ink: the share of its painted pixels (alpha
  *  over 0) that differ clearly (by more than `tolerance` in a channel) from
  *  its commonest colour, its background. A label drawn on a button is a few

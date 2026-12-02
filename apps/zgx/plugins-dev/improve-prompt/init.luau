@@ -32,6 +32,15 @@ type Job = {
 local job = ui.state("job", nil :: Job?)
 local shown = ui.shared("zend.page_session", nil :: any)
 local seq = 0
+-- The height of what the strip takes over the composer (the app's, a plugin
+-- with "ui.add" writes it): 0 with no strip.
+local room = ui.shared("zend.composer.above_h", 0)
+-- (The strip's node is gone with the job: its size isn't heard of again.)
+ui.effect(function()
+	if job:get() == nil and room:peek() ~= 0 then
+		room:set(0)
+	end
+end)
 
 local function with(j: Job, fields: { [string]: any }): Job
 	local out: any = table.clone(j)
@@ -126,7 +135,11 @@ end
 
 -- A text in a box of its own that scrolls past 160 px: all of it can be
 -- read before Accept.
+local CAP = 160
 local function body(label: string, id: string, key: string): Node
+	-- Its text's own height (a scroll box is otherwise as tall as its cap),
+	-- up to the cap.
+	local tall = ui.state("tall_" .. key, 0)
 	return ui.column {
 		w_full = true,
 		gap = "$space.1",
@@ -134,7 +147,9 @@ local function body(label: string, id: string, key: string): Node
 		ui.scroll {
 			id = id .. "-scroll",
 			w_full = true,
-			max_h = 160,
+			h = function(): number
+				return math.max(1, math.min(tall:get(), CAP))
+			end,
 			overscroll = "contain",
 			fade = { 8, 8 },
 			fade_overflow = true,
@@ -142,6 +157,11 @@ local function body(label: string, id: string, key: string): Node
 				id = id .. "-body",
 				w_full = true,
 				shrink = 0,
+				on_resize = function(size: { w: number, h: number })
+					if math.abs(tall:peek() - size.h) >= 1 then
+						tall:set(size.h)
+					end
+				end,
 				ui.text {
 					id = id,
 					field(key),
@@ -158,10 +178,10 @@ end
 -- The strip's one way out: it drops the job (and stops one running).
 local function leave(label: string, tone: "secondary" | "ghost"): Node
 	return Button {
+		label,
 		id = "improve-discard",
 		size = "sm",
 		tone = tone,
-		label = label,
 		on_click = function()
 			local now = job:peek()
 			if now ~= nil and now.phase == "running" then
@@ -175,9 +195,9 @@ end
 local function strip(): Node
 	local function accept(): Node
 		return Button {
+		"Accept",
 		id = "improve-accept",
 		size = "sm",
-		label = "Accept",
 		on_click = function()
 			local now = job:peek()
 			if now ~= nil and now.phase == "done" and now.improved ~= nil and fresh(now) then
@@ -189,10 +209,10 @@ local function strip(): Node
 	end
 	local function undo(): Node
 		return Button {
+		"Undo",
 		id = "improve-undo",
 		size = "sm",
 		tone = "secondary",
-		label = "Undo",
 		on_click = function()
 			local now = job:peek()
 			if now ~= nil and now.phase == "accepted" and now.applied and now.improved ~= nil then
@@ -204,21 +224,33 @@ local function strip(): Node
 	end
 	return ui.show(function(): boolean
 		return job:get() ~= nil
-	end, ui.column {
+	end, ui.div {
+		w_full = true,
+		pb = "$space.2",
+		-- The height the strip takes, its gap under it too: the chat keeps its
+		-- transcript clear of it (the composer's dock doesn't count what a
+		-- slot holds), and takes it back as the strip goes.
+		on_resize = function(size: { w: number, h: number })
+			room:set(size.h)
+		end,
+		ui.column {
 		id = "improve-strip",
 		w_full = true,
 		gap = "$space.2",
 		p = "$space.3",
-		mb = "$space.2",
 		rounded = "$radius.lg",
-		bg = "$zend.secondary.bg",
+		-- Solid, whether the window is frosted or not: it sits over the
+		-- transcript's end and what shows through would mix into its text.
+		bg = "$zend.menu.solid",
+		border = 1,
+		border_color = "$border.subtle",
 		ui.switch(phase, {
 			running = function(): Node
 				return ui.row {
 				w_full = true,
 				items = "center",
 				gap = "$space.3",
-				quiet("Improving your draft with this chat's context…", "improve-running"),
+				ui.div { grow = 1, quiet("Improving your draft with this chat's context…", "improve-running") },
 				leave("Cancel", "secondary"),
 			}
 			end,
@@ -243,9 +275,13 @@ local function strip(): Node
 				end, function(): Node
 				return quiet("The draft or the chat changed since; this result can no longer replace it.", "improve-note")
 			end),
+				-- Buttons at the right: the Functions panel (a click outside closes
+				-- it, nothing else does) stays open over the strip's left part.
 				ui.row {
+					w_full = true,
 					gap = "$space.2",
 					items = "center",
+					justify = "end",
 					ui.show(function(): boolean
 						local j = job:get()
 						return j ~= nil and fresh(j)
@@ -259,7 +295,7 @@ local function strip(): Node
 				w_full = true,
 				items = "center",
 				gap = "$space.3",
-				quiet("Your draft was replaced.", "improve-accepted"),
+				ui.div { grow = 1, quiet("Your draft was replaced.", "improve-accepted") },
 				ui.show(function(): boolean
 					local j = job:get()
 					return j ~= nil and j.applied
@@ -268,6 +304,7 @@ local function strip(): Node
 			}
 			end,
 		}, ui.row {}),
+		},
 	})
 end
 
