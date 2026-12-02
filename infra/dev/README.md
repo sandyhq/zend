@@ -23,6 +23,19 @@ NIGHTLY=0 infra/dev/run.sh cargo check -p zend-engine       # stable, as CI
 - Nightly is for the dev loop, not for releases (`stage.sh` builds stable): `rust-toolchain.toml`
   stays on stable.
 
+## UI changes: pictures from a stand-in
+
+A UI change reaches the owner only with its pictures. [scripts/e2e/run.sh](../../scripts/e2e/run.sh) builds in this
+container. On the server's host, which has Xvfb, Mesa's software Vulkan and node 22+, it runs a stand-in Zend
+([test-instance.md](../../docs/reference/test-instance.md)) that is drawn but never shown. It drives a flow
+through `zgx inspect` and saves one picture per step, with its assertions, under `target/e2e/<flow>/`:
+
+```sh
+CHECKOUT=<name> infra/dev/on-server.sh --host scripts/e2e/run.sh new-chat improve-prompt
+```
+
+Look at each picture before you hand the change over. How to add a flow: [scripts/e2e/README.md](../../scripts/e2e/README.md).
+
 ## Check runner: tests that must have run
 
 For zen checks and anyone who wants a yes or no. Four scripts, all run **on the build server, at the

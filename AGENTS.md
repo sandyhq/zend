@@ -31,6 +31,7 @@ Full rules and numbers: [docs/reference/testing.md](docs/reference/testing.md).
 - Integration tests go into `tests/it/` of the crate, never a new top-level `tests/*.rs`.
 - Long builds: in the background with `nohup`, poll the log; foreground calls get aborted. Each checkout gets its own target volume from run.sh (by folder name, `TARGET=` to choose). One benchmark at a time; time cold, warm and after-edit runs separately, and an after-edit run needs a real edit (kache keys by content, `touch` is a cache hit).
 - A green build is not installed behaviour. To try a change, run a stand-in instance: [docs/reference/test-instance.md](docs/reference/test-instance.md).
+- A UI change reaches the owner only with its pictures. Run the flow that covers it with `scripts/e2e/run.sh <flow>` on the server, look at each step's picture, and hand over the pictures with the change. If no flow covers it, add one first: [scripts/e2e/README.md](scripts/e2e/README.md).
 
 ## Never
 - Never stop, restart or reinstall a running installed Zend from inside one of its chats: its engine hosts the chat you are in. Installing is the owner's step: [docs/reference/build-and-deploy.md](docs/reference/build-and-deploy.md).
