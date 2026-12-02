@@ -4,7 +4,7 @@
 // owner saw wrong (2026-12-02): it must take room above the composer instead
 // of drawing over the transcript, be opaque, show its buttons' labels, and
 // keep Original and Improved apart.
-import {IMPROVED} from '../lib/provider.mjs';
+import {IMPROVED, LAST_LINE} from '../lib/provider.mjs';
 import {ink, opacity} from '../lib/png.mjs';
 
 export const plugins = ['apps/zgx/plugins-dev/improve-prompt'];
@@ -20,7 +20,7 @@ export async function run(t) {
   if (!t.check(`the sidebar lists "${t.chat.title}"`, row)) return;
   t.click(row);
   t.check('the chat page shows (#chat-session)', t.wait('#chat-session', 20000));
-  t.check('the transcript shows the mock reply', t.wait('#chat-session', 20000, '--text', 'Mock reply'));
+  t.check('the transcript shows the mock reply', t.wait(JSON.stringify(LAST_LINE), 20000));
   t.shoot();
 
   t.step('draft typed');
@@ -64,13 +64,16 @@ export async function run(t) {
   if (!done) return;
   const strip = t.box('#improve-strip');
   const dock = t.box('#chat-composer-dock');
-  const pill = t.box('#chat-composer');
+  const pill = t.box('#composer-pill');
+  const last = t.box(JSON.stringify(LAST_LINE));
   t.check('the strip has a size', strip && strip.w > 0 && strip.h > 0, fmt(strip));
   t.check('the strip takes room in the composer dock (not drawn over the transcript)',
     strip && dock && strip.y >= dock.y - 0.5 && strip.y + strip.h <= dock.y + dock.h + 0.5,
     `strip ${fmt(strip)}, dock ${fmt(dock)}`);
   t.check('the strip sits above the composer, not over it',
     strip && pill && strip.y + strip.h <= pill.y + 0.5, `strip ${fmt(strip)}, composer ${fmt(pill)}`);
+  t.check("the transcript's last line stays above the strip (the strip does not cover it)",
+    strip && last && last.y + last.h <= strip.y + 0.5, `last line ${fmt(last)}, strip ${fmt(strip)}`);
   const stripPic = t.shoot('#improve-strip', 'strip');
   const o = stripPic && opacity(stripPic);
   t.check('the strip is opaque (the transcript does not show through)', o && o.min === 255,

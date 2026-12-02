@@ -14,6 +14,13 @@ export const IMPROVED = [
   'Run the parser tests and report which ones changed.',
 ].join('\n');
 
+// Long enough to fill the chat page, so whatever draws over the transcript's
+// end hides a line of it. LAST_LINE closes the reply.
+export const LAST_LINE = 'That is the end of the mock reply.';
+const REPLY = n => [`Mock reply ${n}. The mock model answers every turn of this run.`, '',
+  '- It never calls a tool.', '- It costs nothing.',
+  ...Array.from({length: 24}, (_, i) => `- Filler line ${i + 1}, so the transcript scrolls.`), '', LAST_LINE].join('\n');
+
 const log = process.env.PROVIDER_LOG;
 let n = 0;
 
@@ -32,7 +39,7 @@ const server = createServer((req, res) => {
     if (log) appendFileSync(log, JSON.stringify({n, last: last.slice(0, 2000)}) + '\n');
     const answer = last.includes('<draft>')
       ? IMPROVED
-      : `Mock reply ${n}. The mock model answers every turn of this run.\n\n- It never calls a tool.\n- It costs nothing.`;
+      : REPLY(n);
     const frames = [chunk({role: 'assistant', content: answer}), chunk({}, 'stop'),
       {id: 'mock', object: 'chat.completion.chunk', created: 0, model: 'mock-model', choices: [],
         usage: {prompt_tokens: 10, completion_tokens: 20, total_tokens: 30}}];
