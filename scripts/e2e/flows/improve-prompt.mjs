@@ -64,14 +64,14 @@ export async function run(t) {
   if (!done) return;
   const strip = t.box('#improve-strip');
   const dock = t.box('#chat-composer-dock');
-  const pill = t.box('#composer-pill');
+  const pill = t.box(FIELD);
   const last = t.box(JSON.stringify(LAST_LINE));
   t.check('the strip has a size', strip && strip.w > 0 && strip.h > 0, fmt(strip));
   t.check('the strip takes room in the composer dock (not drawn over the transcript)',
     strip && dock && strip.y >= dock.y - 0.5 && strip.y + strip.h <= dock.y + dock.h + 0.5,
     `strip ${fmt(strip)}, dock ${fmt(dock)}`);
-  t.check('the strip sits above the composer, not over it',
-    strip && pill && strip.y + strip.h <= pill.y + 0.5, `strip ${fmt(strip)}, composer ${fmt(pill)}`);
+  t.check("the strip sits above the composer's text field, not over it",
+    strip && pill && strip.y + strip.h <= pill.y + 0.5, `strip ${fmt(strip)}, text field ${fmt(pill)}`);
   t.check("the transcript's last line stays above the strip (the strip does not cover it)",
     strip && last && last.y + last.h <= strip.y + 0.5, `last line ${fmt(last)}, strip ${fmt(strip)}`);
   const stripPic = t.shoot('#improve-strip', 'strip');
