@@ -53,6 +53,7 @@ Your own plugins are signed as yours, and re-signed and reloaded each time you s
 | `links.open` | open http(s) links (`zend.open_url`), where you open links (Settings → Links) |
 | `notifications` | send you notifications (`zend.notify`), as Zend's own: Settings → Notifications decides whether they show, a few a minute at most |
 | `compose` | put text in the message box (`zend.compose`), or a review comment on it (`zend.compose_comment`); you still send it |
+| `draft` | read the message box's text in the chat shown (`zend.draft()`) and replace it whole (`zend.compose_replace`), as one undo step; you still send it. See [Rewriting the draft](#rewriting-the-draft) |
 | `github`, `github.write` | read (and write) GitHub through Zend's engine (older calls; prefer `commands` with `gh`) |
 | `network` | the internet: `ui.fetch`, and remote images (`ui.image { src = "https://…" }`). See [Reaching the network](#reaching-the-network) |
 | `clipboard`, `files`, `web`, `windows` | zgx's clipboard, file dialogs, web views, windows |
@@ -69,6 +70,7 @@ Your own plugins are signed as yours, and re-signed and reloaded each time you s
 | `models.set` | set a chat's model, effort and options, and what new chats start with. Always asked, even for your own plugins |
 | `messages.send` | send a chat a message, start a chat, answer a chat's question, as you would from the composer. Always asked, even for your own plugins. See [Sending messages](#sending-messages) |
 | `session.instructions` | tell your chats' agents instructions, whole, in their system prompt: every chat, child session and subagent (Pi chats for now). Always asked, even for your own plugins. See [Telling your agents](#telling-your-agents) |
+| `prompts.improve` | rewrite a text with a Pi chat's context and model (`zend.improve_prompt`): a hidden copy of the chat answers, on your usage; nothing is added to the chat. This device's chats only. See [Rewriting the draft](#rewriting-the-draft) |
 
 On Android some of these reach nothing: `commands` and `native` (the app runs no programs), `files` (no file picker), `windows` (the app is one window) and `web` (no web view). The consent sheet says so under each, and they are never granted there, allowed or not: `zend.run` answers `Not on this device: …`, and `ui.window`, `ui.open_files` and the like raise `…: not on this device: <why>`. A plugin that wants to run on a phone checks for that error and carries on without. A phone linked to a computer runs the computer's plugins from their files, fetched and checked against the computer's list. Its window's service calls (`zend.service():call`) go to its service on the computer, answered as there: only for a plugin that's on and allowed on the computer, with what it was allowed there (`not_approved`, `off`, `broken` otherwise). Its service's events (`zend.service():on`) reach the phone the same way: only that computer's service's, and only while the plugin is on and allowed there (none after it's turned off or changed); another device's events and other windows' messages (`zend.send`) don't reach a phone. A phone reaches only that computer's services: `zend.service(device)` naming another device fails with `bad_call`, so a plugin treats a refusal as "not here" and carries on.
 
@@ -150,7 +152,7 @@ zend.place { at = "slot:git.branch", after = function(): Node
 end }
 ```
 
-`before` and `after` both add to a slot, in plugin order; a slot can't be replaced. Zend offers slots of its own under `zend.`, a name no plugin can take: `slot:zend.panel.branch`, the end of the panel home's branch row (`panel_branch`: `{ session, device, cwd, branch }`), where the Git plugin says what the branch adds over its base. Zend's Git plugin offers `slot:git.branch` (in its Changes head, `git_branch`: `{ session, device, cwd, branch, upstream, remote, remote_url, pushed, ahead, behind, base, base_ahead, head }`), and in History, each giving `git_commit` (`{ sha, subject, author, email, at, parents, refs, remote_url, session }`): `slot:git.commit` (after a row's refs), `slot:git.commit.face` (over the author's face; `git_face` is its size) and `slot:git.commit.head` (an opened commit's head). The GitHub plugin puts its pull request in the first, and in History the author's picture, the pull request a commit came in by, and View on GitHub.
+`before` and `after` both add to a slot, in plugin order; a slot can't be replaced. Zend offers slots of its own under `zend.`, a name no plugin can take: `slot:zend.panel.branch`, the end of the panel home's branch row (`panel_branch`: `{ session, device, cwd, branch }`), where the Git plugin says what the branch adds over its base; and `slot:zend.composer.above`, inside `#chat-composer` between the pinned visual and the message box (a column of its own, so what a plugin adds sits above the box, not beside it), where a plugin can show a strip over the draft (see [Rewriting the draft](#rewriting-the-draft)). A template that replaces `screens/chat/composer.luau` has to keep `ui.slot("zend.composer.above", { w_full = true })` there, or nothing placed in it shows. Zend's Git plugin offers `slot:git.branch` (in its Changes head, `git_branch`: `{ session, device, cwd, branch, upstream, remote, remote_url, pushed, ahead, behind, base, base_ahead, head }`), and in History, each giving `git_commit` (`{ sha, subject, author, email, at, parents, refs, remote_url, session }`): `slot:git.commit` (after a row's refs), `slot:git.commit.face` (over the author's face; `git_face` is its size) and `slot:git.commit.head` (an opened commit's head). The GitHub plugin puts its pull request in the first, and in History the author's picture, the pull request a commit came in by, and View on GitHub.
 
 ### Menus a plugin offers
 
@@ -217,6 +219,9 @@ Zend draws that row on your settings page: "Use as wallpaper", and while it's on
 |---|---|---|
 | `zend.open("home" \| { session = id } \| { settings = page })` | open a page | `navigate` |
 | `zend.compose(text)` | text into the message box | `compose` |
+| `zend.draft()` | the message box's text in the chat shown, as a string; in a build it changes as the person types | `draft` |
+| `zend.compose_replace(text)` | the whole draft replaced, as one edit (one Ctrl+Z brings the old text back); at most 20,000 bytes (below) | `draft` |
+| `zend.improve_prompt { chat, draft }` | a promise of `draft` rewritten with the context of `chat` (below) | `prompts.improve` |
 | `zend.compose_comment { file, line, note, to?, side?, snippet?, key?, session? }` | a review comment on a file or a diff, as a chip on a chat's draft (below) | `compose` |
 | `zend.composed()` | in a build: your comments still on a draft, by `key`: `{ session, hovered }` | `compose` |
 | `zend.toast(text)` | a short note at the window's foot | (always) |
@@ -276,6 +281,43 @@ Comments on the diff (each cites the file and line it belongs to; L = line numbe
 `file` is the project's path; `line` (and a range's last, `to`) the line numbers; `side` `"L"` for the original file's lines (a line taken out), `"R"` for the changed file's; `snippet` the code (at most 40 lines go); `note` what the person said. Without a `side`, it's a comment on a file (`- src/app.rs:12: …`, under "Review comments").
 
 Give each a `key` of your own: `zend.composed()` lists yours still on a draft by it (taken off or sent, gone), and says which one's chip is under the pointer (`hovered`), so the lines it was left on can keep a mark and light up as its chip is pointed at. Zend's Git plugin does all of this in its Changes (`plugins-builtin/git/changes.luau`): the diff's + (or a drag from it over lines) opens `ds/comment`'s composer under them, using `ds/git_changes`'s `on_comment`, `ranges` and `marks`.
+
+### Rewriting the draft
+
+Two permissions make a plugin that improves what the person is about to send. `draft` reads and replaces the message box; `prompts.improve` asks a copy of the chat's own agent to rewrite a text. Neither sends anything: the person does.
+
+**The draft** (`draft`). `zend.draft()` is the text in the message box of the chat the window shows (a string, `""` when empty; read in a build, it follows each keystroke). `zend.compose_replace(text)` replaces all of it as one edit of the box itself, so one Ctrl+Z gives back what was there before and the next one undoes the edit before that. A text over 20,000 bytes is refused whole (logged by the window, never cut). Without `draft` both are refused. Its consent line: "Read and rewrite your message box".
+
+**The rewrite** (`prompts.improve`). Three calls, each a promise; a refusal fails it with `"<reason>: <words>"` (`zend.reason(err)`), as the other [agent calls](#your-agents-usage-accounts-and-models) do:
+
+| call | what |
+|---|---|
+| `zend.improve_prompt { chat, draft }` | the rewritten text, as a string. The engine puts `draft` into one fixed instruction and runs it on a hidden fork of `chat`: a copy of its Pi session with the chat's own system prompt, tools, model and effort, so the provider's cache of that chat serves its history. Nothing is kept or sent: no chat, no message in the source, no file beside it. It spends usage and takes up to 120 s |
+| `zend.improve_prompt_available { chat }` | `{ available = true }`, or the refusal's `"<reason>: <words>"`, with nothing run. Use it to enable or disable a button with the reason |
+| `zend.improve_prompt_cancel { chat }` | `{ cancelled = <whether one was running> }`: ends the rewrite running for `chat` |
+
+What it refuses, with its `reason`:
+- `not_shown`: only the chat the window shows may be improved, or any chat for a plugin that also has `messages.read`. The window says which chat it shows; what the plugin passes as `chat` can't change that. (`improve_prompt_cancel` needs only the permission: it reads nothing.)
+- `too_long`: `draft` over 20,000 bytes (before anything runs), or a reply over 20,000 bytes. Bytes, never splitting a character; nothing is cut silently.
+- A `device` in the call: this device's chats only. A chat on another device is refused (`remote_unpaired`).
+- Where a hidden fork can't run, the same reason from `available` and from the rewrite, and nothing starts: `not_pi` (only Pi chats), `sandboxed`, `peer_confined`, `source_running` (the chat is working: improve between turns), `no_turn` (no finished turn yet), `provider_switched`, `rewound`, `unknown_chat`, `no_tool_list`, `pi_unavailable`, `too_big`; `busy` (one rewrite per chat at a time), `timeout`, `cancelled`. The list and the rules are in [ADR 0009](../../../docs/decisions/0009-a-hidden-fork-is-no-chat.md).
+- No `prompts.improve`: `not_allowed`. Its consent line: "Rewrite text with a chat's context".
+
+**The strip.** A rewrite wants to be shown, not applied: `slot:zend.composer.above` (see [Slots](#slots-places-a-plugin-offers-other-plugins)) is where a plugin draws the original and the improved text over the box, with Accept and Discard. A plugin that does this binds the result to the chat and the exact draft it was asked for, and offers Accept only while both still match; Accept calls `zend.compose_replace`, and its Undo calls it again with the original, only while the draft is still what Accept wrote.
+
+~~~lua
+-- "draft", "prompts.improve"; the strip in slot:zend.composer.above
+local shown = ui.shared("zend.page_session", nil :: any)  -- the chat the window shows
+local chat, draft = shown:get(), zend.draft()
+zend.improve_prompt({ chat = chat, draft = draft }):after(function(better: string)
+	-- Show `better` beside `draft`; on Accept, if both are still current:
+	zend.compose_replace(better)
+end, function(err: any)
+	zend.toast(tostring(err))   -- "<reason>: <words>"
+end)
+~~~
+
+`apps/zgx/plugins-dev/improve-prompt` is this, whole: a "Improve prompt" row in the Functions panel (an intent-mode template's slot, so it shows only where a template offers one) for local Pi chats, disabled with the refusal's words when `available` refuses, and the strip above the composer. It isn't built in: copy it with the SDK into the plugins folder, sign it and allow it in Settings → Plugins.
 
 ## Programs and a database
 
