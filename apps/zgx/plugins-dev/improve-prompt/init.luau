@@ -250,7 +250,7 @@ local function strip(): Node
 				w_full = true,
 				items = "center",
 				gap = "$space.3",
-				quiet("Improving your draft with this chat's context…", "improve-running"),
+				ui.div { grow = 1, quiet("Improving your draft with this chat's context…", "improve-running") },
 				leave("Cancel", "secondary"),
 			}
 			end,
@@ -275,9 +275,13 @@ local function strip(): Node
 				end, function(): Node
 				return quiet("The draft or the chat changed since; this result can no longer replace it.", "improve-note")
 			end),
+				-- Buttons at the right: the Functions panel (a click outside closes
+				-- it, nothing else does) stays open over the strip's left part.
 				ui.row {
+					w_full = true,
 					gap = "$space.2",
 					items = "center",
+					justify = "end",
 					ui.show(function(): boolean
 						local j = job:get()
 						return j ~= nil and fresh(j)
@@ -291,7 +295,7 @@ local function strip(): Node
 				w_full = true,
 				items = "center",
 				gap = "$space.3",
-				quiet("Your draft was replaced.", "improve-accepted"),
+				ui.div { grow = 1, quiet("Your draft was replaced.", "improve-accepted") },
 				ui.show(function(): boolean
 					local j = job:get()
 					return j ~= nil and j.applied
