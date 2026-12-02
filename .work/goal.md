@@ -55,7 +55,7 @@ How the checks run: the shared check runner from feat/projects-view's step 1 (`i
   - Only paired servers: another device of the account, reached through the relay only, is refused (`remote_unpaired`, P4).
   - An auth change, so the slice gets an Opus code review besides GPT.
   - Assumed: the AI server is a paired server of the laptop (it isn't among list_devices' account devices).
-- D11 The strip: a new slot `zend.composer.above` inside `#chat-composer` (screens/chat/composer.luau, between the pinned visual and the pill: a column, so the strip sits above, not beside; `before #chat-composer` would land in the row `#chat-composer-dock`). His intent-mode template has its own screens/chat/composer.luau, so it needs the same one line: a patch the owner applies (step 13). The plugin's state is in memory (module-level, not `zend.store`: nothing to persist or sync), bound to the chat and the exact draft it was asked for.
+- D11 The strip: a new slot `zend.composer.above` inside `#chat-composer` (screens/chat/composer.luau, between the pinned visual and the pill: a column, so the strip sits above, not beside; `before #chat-composer` would land in the row `#chat-composer-dock`). His intent-mode template has its own screens/chat/composer.luau, so it needs the same one line: a patch the owner applies (step 13). That line is `require("@app/screens/chat/dock").Above(),` (review of steps 14-15, R1): the slot in a box of the app's whose `on_resize` gives the chat page's room (screens/chat/dock `above_h`), so what the strip takes is measured by the app, not written by a plugin. The plugin's state is in memory (module-level, not `zend.store`: nothing to persist or sync), bound to the chat and the exact draft it was asked for.
 
 ## Plan
 

@@ -7,6 +7,9 @@ Changes of this fork (sandyhq/zend), newest first. Upstream changes are in the g
 ### Added
 - e2e flows with pictures (plan `.work/goal.md` P12): `scripts/e2e/run.sh <flow>` runs a stand-in Zend on the build server's host. Its window is drawn on a private Xvfb display and never shown. It is seeded with a project, a local Pi chat on a mock model and the flow's plugins, and driven through `zgx inspect`. Each step writes `target/e2e/<flow>/NN-<step>.png` and an index of assertions, and the run exits non-zero naming each failed assertion. `E2E_TEMPLATE` runs it with a template. The flows are `new-chat` (control) and `improve-prompt`. A UI change reaches the owner only with its pictures (AGENTS.md, `scripts/e2e/README.md`).
 
+### Changed
+- What a plugin shows in the slot `zend.composer.above` is measured by the chat itself (`screens/chat/dock` `Above()`, which a template's own composer uses in place of the bare slot), not written by the plugin: the grant to write `zend.composer.above_h` is gone, and the transcript's room goes with the strip, a plugin turned off or reloaded too.
+
 ## 2026-12-01
 
 ### Added

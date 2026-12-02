@@ -32,15 +32,6 @@ type Job = {
 local job = ui.state("job", nil :: Job?)
 local shown = ui.shared("zend.page_session", nil :: any)
 local seq = 0
--- The height of what the strip takes over the composer (the app's, a plugin
--- with "ui.add" writes it): 0 with no strip.
-local room = ui.shared("zend.composer.above_h", 0)
--- (The strip's node is gone with the job: its size isn't heard of again.)
-ui.effect(function()
-	if job:get() == nil and room:peek() ~= 0 then
-		room:set(0)
-	end
-end)
 
 local function with(j: Job, fields: { [string]: any }): Job
 	local out: any = table.clone(j)
@@ -226,13 +217,9 @@ local function strip(): Node
 		return job:get() ~= nil
 	end, ui.div {
 		w_full = true,
+		-- (Its gap to the pill. The app measures what the slot holds and keeps
+		-- the transcript clear of it.)
 		pb = "$space.2",
-		-- The height the strip takes, its gap under it too: the chat keeps its
-		-- transcript clear of it (the composer's dock doesn't count what a
-		-- slot holds), and takes it back as the strip goes.
-		on_resize = function(size: { w: number, h: number })
-			room:set(size.h)
-		end,
 		ui.column {
 		id = "improve-strip",
 		w_full = true,
