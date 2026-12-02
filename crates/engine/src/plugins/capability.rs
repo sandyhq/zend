@@ -57,6 +57,10 @@ pub const OUTSIDE_SANDBOX: &[&str] = &[
     // Telling every agent instructions, in its system prompt: what they
     // then do is theirs.
     "session.instructions",
+    // Reading and rewriting what you are about to send.
+    "draft",
+    // Running a model on a chat's whole context: it spends usage.
+    "prompts.improve",
 ];
 
 /// The hosts of a plugin with "network" that names none: any public one.

@@ -9,14 +9,77 @@
 //! transcript, so the op must not be a way to read any chat: it runs only on
 //! the chat the window shows (the window says which, outside what the plugin
 //! passes), or for a plugin that may also read messages (`messages.read`).
-//! Cancelling needs the permission only: it ends a run, it reads nothing.
+//! Cancelling passes the same check, and ends only a run the same plugin
+//! started: never another plugin's, never one the engine runs for anyone
+//! else (Suggest titles, the probe).
 //!
 //! **This device's chats only.** A `device` in the call is refused; a chat on
 //! another device is refused with the primitive's own reason.
 
+use std::collections::HashMap;
+use std::sync::atomic::{AtomicU64, Ordering};
+
+use zend_harness::CancellationToken;
+
 use crate::hidden_fork::{DEFAULT_MAX_BYTES, DEFAULT_TIMEOUT, HiddenForkError, HiddenForkRequest, HiddenForks};
 
 use super::*;
+
+/// The rewrites plugins started, one per chat: whose each is, and its
+/// cancel. A cancel ends only the caller's own.
+#[derive(Default)]
+pub(super) struct Runs {
+    next: AtomicU64,
+    by_chat: Mutex<HashMap<String, Run>>,
+}
+
+struct Run {
+    plugin: String,
+    id: u64,
+    cancel: CancellationToken,
+}
+
+/// A plugin's rewrite of one chat, in [`Runs`] until it drops.
+struct Held<'a> {
+    runs: &'a Runs,
+    chat: String,
+    id: u64,
+    cancel: CancellationToken,
+}
+
+impl Runs {
+    /// `plugin`'s rewrite of `chat`, or `Busy` while a plugin's runs there.
+    fn start<'a>(&'a self, chat: &str, plugin: &str) -> Result<Held<'a>, HiddenForkError> {
+        let mut runs = lock(&self.by_chat);
+        if runs.contains_key(chat) {
+            return Err(HiddenForkError::Busy);
+        }
+        let id = self.next.fetch_add(1, Ordering::Relaxed);
+        let cancel = CancellationToken::new();
+        runs.insert(chat.to_owned(), Run { plugin: plugin.to_owned(), id, cancel: cancel.clone() });
+        Ok(Held { runs: self, chat: chat.to_owned(), id, cancel })
+    }
+
+    /// Cancel `plugin`'s own rewrite of `chat`; whether one ran.
+    fn cancel(&self, chat: &str, plugin: &str) -> bool {
+        match lock(&self.by_chat).get(chat) {
+            Some(run) if run.plugin == plugin => {
+                run.cancel.cancel();
+                true
+            }
+            _ => false,
+        }
+    }
+}
+
+impl Drop for Held<'_> {
+    fn drop(&mut self) {
+        let mut runs = lock(&self.runs.by_chat);
+        if runs.get(&self.chat).is_some_and(|run| run.id == self.id) {
+            runs.remove(&self.chat);
+        }
+    }
+}
 
 /// The permission the ops need.
 pub const IMPROVE: &str = "prompts.improve";
@@ -66,7 +129,14 @@ impl Agents {
     }
 
     /// `op` of `plugin`, which holds `grant`, in a window showing `shown`.
-    pub(super) async fn improve(&self, grant: &Grant, op: &str, args: &Json, shown: Option<&str>) -> Result<Json, Refused> {
+    pub(super) async fn improve(
+        &self,
+        plugin: &str,
+        grant: &Grant,
+        op: &str,
+        args: &Json,
+        shown: Option<&str>,
+    ) -> Result<Json, Refused> {
         if !grant.allows(IMPROVE) {
             return Err(Refused::new(
                 reason::NOT_ALLOWED,
@@ -86,18 +156,21 @@ impl Agents {
         let forks = lock(&self.inner.forks)
             .clone()
             .ok_or_else(|| Refused::new(reason::FAILED, "Improving a prompt isn't available on this device"))?;
-        if op == "improve_prompt_cancel" {
-            return Ok(json!({ "cancelled": forks.cancel(chat) }));
-        }
         if shown != Some(chat) && !grant.allows(MESSAGES_READ) {
             return Err(Refused::new(
                 reason::NOT_SHOWN,
                 format!("{} may improve a prompt only in the chat that is shown (or with \"{MESSAGES_READ}\")", grant.name),
             ));
         }
+        if op == "improve_prompt_cancel" {
+            return Ok(json!({ "cancelled": self.inner.improving.cancel(chat, plugin) }));
+        }
         if op == "improve_prompt_available" {
+            // As the run checks, Zend's tool list read too: what it would
+            // refuse before its Pi starts, this refuses, starting nothing.
             return forks
-                .available(chat)
+                .preflight(chat)
+                .await
                 .map(|()| json!({ "available": true }))
                 .map_err(|refusal| Refused::new(refusal.reason, refusal.message));
         }
@@ -115,16 +188,19 @@ impl Agents {
             ));
         }
         let instruction = instruction(draft);
+        let held = self.inner.improving.start(chat, plugin).map_err(refused)?;
         let reply = forks
             .run(HiddenForkRequest {
                 chat_id: chat,
                 instruction: &instruction,
                 timeout: DEFAULT_TIMEOUT,
                 max_bytes: MAX_DRAFT_BYTES,
-                cancel: Default::default(),
+                cancel: held.cancel.clone(),
             })
             .await
-            .map_err(refused)?;
+            .map_err(refused);
+        drop(held);
+        let reply = reply?;
         Ok(json!(reply.text))
     }
 }

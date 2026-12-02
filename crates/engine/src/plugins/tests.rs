@@ -1180,6 +1180,27 @@ async fn plugins_install_from_a_package_waits_for_consent_unless_yours() {
     assert_eq!(call(&f.plugins, methods::INSTALL_PLUGIN, serde_json::json!({ "path": path })).await.unwrap_err(), install::WORDS.not_a_package);
 }
 
+/// IP1: `draft` and `prompts.improve` are always asked, as the consent
+/// words say: your own plugin installed here gets neither until you allow it.
+#[tokio::test]
+async fn plugins_own_install_asks_draft_and_prompts_improve() {
+    let f = fixture();
+    let own = signing::load_or_create_key(&f.data).unwrap();
+    let asks = ["ui.add", "draft", "prompts.improve"];
+    let path = package_file(&f, "improver.zend-plugin", &signed_package(&own, "improver", "1.0.0", &asks, "return 1"));
+    let installed = call(&f.plugins, methods::INSTALL_PLUGIN, serde_json::json!({ "path": path })).await.unwrap();
+    let plugin = &installed["plugin"];
+    assert_eq!(plugin["allowed"], serde_json::json!(["ui.add"]), "only what stays in its sandbox: {installed}");
+    assert_eq!(plugin["ask"], serde_json::json!(["draft", "prompts.improve"]), "{installed}");
+    assert_eq!(installed["waiting"], true, "{installed}");
+    // Allowed by the person: both granted.
+    let on = call(&f.plugins, methods::DECIDE_PLUGIN, serde_json::json!({ "id": "improver", "allow": true, "hash": plugin["hash"] }))
+        .await
+        .unwrap();
+    assert_eq!(on["status"], "on", "{on}");
+    assert_eq!(on["allowed"], serde_json::json!(["draft", "prompts.improve", "ui.add"]), "{on}");
+}
+
 #[tokio::test]
 async fn plugins_updates_keep_consent_ask_for_new_permissions_and_refuse_tampering() {
     let f = fixture();
