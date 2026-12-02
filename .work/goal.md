@@ -84,7 +84,8 @@ How the checks run: on the build server through `infra/dev/on-server.sh` (commit
 
 ## Lessons
 
-<!-- none yet: written while the generation runs -->
+- Status paths on the build server must be quoted in ssh ('cat ~/zend-build/status/<name>'), or ~ expands on the laptop: home is infra/dev/README.md (203950a0).
+- A test with a fixed sleep flakes under the shared server's load: backlog note flaky-kill-mid-save.md.
 
 ## Feedback
 
@@ -94,6 +95,7 @@ How the checks run: on the build server through `infra/dev/on-server.sh` (commit
 
 - yes to the proposal at b7b2b3ac: owner, 2026-12-01: "Yes to these generations as planned: Projects view, Improve prompt, Suggest titles. P3: Yes, change it. feat/dev-runner into main before the rest: Yes, merge it once its self-tests pass. Push the branches to github.com/sandyhq/zend and open draft PRs: Yes. Forks of sessions hosted on another device (AI server): Yes. Live cache checks: Up to $0.50 per run. Suggest titles extras: Regenerate button, One retry on a malformed reply, Conflict notice when you renamed meanwhile."
 - yes to the change at 520a2d3d: owner, 2026-12-01: "yes"
+- yes to the result at e0216f70: owner, 2026-12-02: "Merge Projects view into main now, without waiting for your look at the combined build?: Yes, merge now (recommended)"
 
 ## Where it stands
 
