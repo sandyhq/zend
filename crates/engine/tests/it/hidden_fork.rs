@@ -1184,12 +1184,12 @@ async fn improve_prompt_op_cancel() {
     })
     .await
     .unwrap();
-    let cancelled = agents.call_shown("improver", json!({ "op": "improve_prompt_cancel", "chat": "src" }), None).await.unwrap();
+    let cancelled = agents.call_shown("improver", json!({ "op": "improve_prompt_cancel", "chat": "src" }), Some("src")).await.unwrap();
     assert_eq!(cancelled["cancelled"], true, "{cancelled}");
     let refused = tokio::time::timeout(Duration::from_secs(10), run).await.unwrap().unwrap().unwrap_err();
     assert_eq!(refused.reason, "cancelled", "{refused:?}");
     // Nothing running: nothing to cancel, and no error.
-    let again = agents.call_shown("improver", json!({ "op": "improve_prompt_cancel", "chat": "src" }), None).await.unwrap();
+    let again = agents.call_shown("improver", json!({ "op": "improve_prompt_cancel", "chat": "src" }), Some("src")).await.unwrap();
     assert_eq!(again["cancelled"], false, "{again}");
     w.core.shutdown().await;
 }
@@ -1261,5 +1261,103 @@ async fn improve_prompt_op_only_shown_chat() {
     // A plugin that may also read messages needs no shown chat.
     assert_eq!(agents.call_shown("reader", improve("src", "polish this"), None).await.unwrap(), json!("polished"));
     assert_eq!(agents.call("reader", improve("src", "polish this")).await.unwrap(), json!("polished"));
+    w.core.shutdown().await;
+}
+
+/// Waits until the fake Pi got a prompt containing `word`.
+async fn prompted(w: &World, word: &str) {
+    tokio::time::timeout(Duration::from_secs(10), async {
+        while !w.lines("commands.log").iter().any(|c| c["type"] == "prompt" && c["message"].as_str().is_some_and(|m| m.contains(word))) {
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+    })
+    .await
+    .unwrap();
+}
+
+/// IP3: a plugin's cancel ends only a rewrite that same plugin started:
+/// not another plugin's, not one the engine runs for anyone else.
+#[tokio::test]
+async fn improve_prompt_op_cancel_only_own_run() {
+    let w = Arc::new(World::new());
+    w.source().await;
+    let agents = agents(&w);
+    let cancel = json!({ "op": "improve_prompt_cancel", "chat": "src" });
+    // The improver's run: the reader (which may read any chat) can't end it.
+    w.replies(json!([{"match": "slowly", "text": "late", "delayMs": 1500}]));
+    let run = {
+        let agents = agents.clone();
+        tokio::spawn(async move { agents.call_shown("improver", improve("src", "do it slowly"), Some("src")).await })
+    };
+    prompted(&w, "slowly").await;
+    let other = agents.call_shown("reader", cancel.clone(), Some("src")).await.unwrap();
+    assert_eq!(other["cancelled"], false, "another plugin's run: {other}");
+    let text = tokio::time::timeout(Duration::from_secs(15), run).await.unwrap().unwrap();
+    assert_eq!(text.unwrap(), json!("late"), "the run went on");
+    // A run that isn't a plugin's (the primitive called directly): no
+    // plugin's cancel ends it.
+    w.replies(json!([{"match": "DIRECT", "text": "direct", "delayMs": 1500}]));
+    let direct = {
+        let w = w.clone();
+        tokio::spawn(async move { w.fork("src", "DIRECT").await })
+    };
+    prompted(&w, "DIRECT").await;
+    for plugin in ["improver", "reader"] {
+        let answer = agents.call_shown(plugin, cancel.clone(), Some("src")).await.unwrap();
+        assert_eq!(answer["cancelled"], false, "{plugin}: {answer}");
+    }
+    let reply = tokio::time::timeout(Duration::from_secs(15), direct).await.unwrap().unwrap();
+    assert_eq!(reply.unwrap().text, "direct");
+    w.core.shutdown().await;
+}
+
+/// IP3: cancelling passes the same shown check as a run.
+#[tokio::test]
+async fn improve_prompt_op_cancel_only_shown_chat() {
+    let w = Arc::new(World::new());
+    w.source().await;
+    let agents = agents(&w);
+    w.replies(json!([{"match": "slowly", "text": "late", "delayMs": 1500}]));
+    let run = {
+        let agents = agents.clone();
+        tokio::spawn(async move { agents.call_shown("improver", improve("src", "do it slowly"), Some("src")).await })
+    };
+    prompted(&w, "slowly").await;
+    let cancel = json!({ "op": "improve_prompt_cancel", "chat": "src" });
+    for shown in [None, Some("other")] {
+        let refused = agents.call_shown("improver", cancel.clone(), shown).await.unwrap_err();
+        assert_eq!(refused.reason, "not_shown", "{shown:?}: {refused:?}");
+    }
+    let text = tokio::time::timeout(Duration::from_secs(15), run).await.unwrap().unwrap();
+    assert_eq!(text.unwrap(), json!("late"), "the refused cancels ended nothing");
+    w.core.shutdown().await;
+}
+
+/// IP5: `improve_prompt_available` reads Zend's tool list as the run does:
+/// a chat whose list can't be read is refused by both, `no_tool_list`.
+#[tokio::test]
+async fn improve_prompt_op_available_reads_tool_list() {
+    let w = World::new();
+    w.source().await;
+    // An endpoint whose listener is gone (its runtime ended): the chat checks
+    // out, but its tool list can't be read.
+    {
+        let (sessions, service) = (w.core.sessions.clone(), w.core.rpc_service());
+        std::thread::spawn(move || {
+            let runtime = tokio::runtime::Builder::new_current_thread().enable_all().build().unwrap();
+            runtime.block_on(sessions.serve_mcp_endpoint(service)).unwrap();
+        })
+        .join()
+        .unwrap();
+    }
+    assert_eq!(w.core.hidden_forks.available("src"), Ok(()), "the checks that read nothing pass");
+    let agents = agents(&w);
+    let from = w.lines("commands.log").len();
+    let available = agents.call_shown("improver", json!({ "op": "improve_prompt_available", "chat": "src" }), Some("src")).await;
+    assert_eq!(available.as_ref().map_err(|r| r.reason), Err("no_tool_list"), "{available:?}");
+    let run = agents.call_shown("improver", improve("src", "make it better"), Some("src")).await.unwrap_err();
+    assert_eq!(run.reason, "no_tool_list", "{run:?}");
+    assert!(w.hidden_launches().is_empty(), "nothing started");
+    assert!(w.prompts_since(from).is_empty());
     w.core.shutdown().await;
 }

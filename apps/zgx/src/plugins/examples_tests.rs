@@ -4459,7 +4459,12 @@ const NEW: &str = "Fix the bug in the parser";
 /// `available` is the engine's answer to `improve_prompt_available`. The draft
 /// is `draft` when it isn't empty.
 fn improving(available: serde_json::Value, draft: &str) -> (TestApp, Heard, Vec<tempfile::TempDir>) {
-    let answers = json!({ "improve_prompt_available": available, "improve_prompt": NEW });
+    improving_to(available, draft, NEW)
+}
+
+/// [`improving`] with `improved` as the engine's rewrite.
+fn improving_to(available: serde_json::Value, draft: &str, improved: &str) -> (TestApp, Heard, Vec<tempfile::TempDir>) {
+    let answers = json!({ "improve_prompt_available": available, "improve_prompt": improved });
     let (mut app, heard) = shell_drafting_with(vec![example("improve-prompt")], answers);
     app.host.set_state("shell_fixture.functions", json_value(&json!(true))).unwrap();
     assert_eq!(app.error(), None, "{}", app.tree());
@@ -4617,6 +4622,30 @@ fn improve_prompt_plugin_bound_to_chat_and_draft() {
     app.click("#shell-sidebar >> role:button \"Ship the release\"");
     app.frames(30);
     assert!(app.find("#improve-accept").is_none(), "another chat's result offers no Accept: {}", app.tree());
+    assert_eq!(app.error(), None);
+}
+
+/// IP2: a long original and a long rewrite can each be read to their last
+/// line in the strip before Accept (each scrolls in its own box).
+#[test]
+fn improve_prompt_plugin_long_text_scrolls() {
+    let draft = format!("{} ORIGINAL-END", "please fix the parser so that it reads nested lists".repeat(20));
+    let improved: String = (1..=40).map(|n| format!("Step {n}: do this part of the work.\n")).collect::<String>() + "IMPROVED-END";
+    let (mut app, _heard, _keep) = improving_to(json!({ "available": true }), &draft, &improved);
+    press_improve(&mut app);
+    assert!(app.text("#improve-improved").contains("IMPROVED-END"), "{}", app.tree());
+    for (text, view) in [("#improve-original", "#improve-original-scroll"), ("#improve-improved", "#improve-improved-scroll")] {
+        assert!(app.find(view).is_some(), "{text} sits in a box that scrolls: {}", app.tree());
+        let (body, frame) = (app.bounds(text), app.bounds(view));
+        assert!(body.height > frame.height + 20., "{text} is longer than its box: {body:?} {frame:?}");
+        assert!(frame.y >= 0. && frame.y + frame.height <= 800.5, "{view} is in the window: {frame:?}");
+        app.scroll(view, 100_000.);
+        app.frames(10);
+        let (body, frame) = (app.bounds(text), app.bounds(view));
+        let bottom = body.y + body.height;
+        assert!(bottom <= frame.y + frame.height + 1. && bottom > frame.y, "{text}'s last line in view: {body:?} {frame:?}");
+    }
+    assert!(app.find("#improve-accept").is_some(), "Accept is still offered: {}", app.tree());
     assert_eq!(app.error(), None);
 }
 
