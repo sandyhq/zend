@@ -16,6 +16,7 @@
 //! | `models.set` | set a chat's model, effort and options |
 //! | `messages.send` | send a chat a message, start a chat, answer a question, as the composer does |
 //! | `session.instructions` | tell chats' agents instructions, in full in their system prompt (plugins/instructions) |
+//! | `prompts.improve` | rewrite a draft with a chat's context and model, which spends usage (agents/improve) |
 //!
 //! Turn and input events need `sessions.read`; a turn's reply rides its
 //! `turn.finished` with `messages.read`. A field a plugin wasn't allowed is
@@ -64,6 +65,8 @@ pub const MODELS_READ: &str = "models.read";
 pub const MODELS_SET: &str = "models.set";
 pub const MESSAGES_SEND: &str = "messages.send";
 pub use super::instructions::SESSION_INSTRUCTIONS;
+mod improve;
+pub use improve::{IMPROVE as PROMPTS_IMPROVE, is_improve_op};
 use super::instructions::{self, Scope};
 const FILES_READ: &str = "files.read";
 const SESSIONS_READ: &str = "sessions.read";
@@ -177,6 +180,10 @@ pub mod reason {
     pub const BAD_CALL: &str = "bad_call";
     /// Zend tried and it failed (the words say why).
     pub const FAILED: &str = "failed";
+    /// Not the chat the window shows (and no right to read others').
+    pub const NOT_SHOWN: &str = "not_shown";
+    /// More text than the op takes, or gives back.
+    pub const TOO_LONG: &str = "too_long";
 }
 
 /// The engine, as plugins' agent ops reach it (lib.rs implements it).
@@ -433,6 +440,8 @@ struct Inner {
     preparing: tokio::sync::Mutex<()>,
     /// What plugins tell chats' agents (`session.instructions`).
     instructions: Mutex<instructions::Store>,
+    /// The engine's hidden forks, for `improve_prompt` (set once they exist).
+    forks: Mutex<Option<crate::hidden_fork::HiddenForks>>,
 }
 
 /// One event before it's fitted to a plugin's grants: what it says, and the
@@ -623,6 +632,7 @@ impl Agents {
                 state: Mutex::new(State::default()),
                 preparing: tokio::sync::Mutex::new(()),
                 instructions: Mutex::new(instructions::Store::default()),
+                forks: Mutex::new(None),
             }),
         }
     }
@@ -636,6 +646,7 @@ impl Agents {
     /// host was set.
     pub fn shutdown(&self) {
         lock(&self.inner.host).take();
+        lock(&self.inner.forks).take();
     }
 
     /// Keep plugins' instructions in `data_dir` (read what's there now).
@@ -671,7 +682,7 @@ impl Agents {
 
     /// [`Self::call`] for a window that shows chat `shown` (or none): what an
     /// op may do to one chat only while it is the one shown is decided by it.
-    pub async fn call_shown(&self, plugin: &str, args: Json, _shown: Option<&str>) -> Result<Json, Refused> {
+    pub async fn call_shown(&self, plugin: &str, args: Json, shown: Option<&str>) -> Result<Json, Refused> {
         let grant = self
             .sink()
             .and_then(|s| s.grants(plugin))
@@ -833,6 +844,9 @@ impl Agents {
                 self.record(&by, json!({ "op": "set_default_model", "provider": harness.as_str(), "model": model }));
                 self.tell(vec![Raw::new("model.changed", data.clone())]);
                 Ok(data)
+            }
+            "improve_prompt" | "improve_prompt_available" | "improve_prompt_cancel" => {
+                self.improve(&grant, &op, &args, shown).await
             }
             "" => Err(Refused::new(reason::BAD_CALL, "Say which op")),
             other => Err(Refused::new(reason::BAD_CALL, format!("\"{other}\" isn't an op"))),

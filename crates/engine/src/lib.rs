@@ -580,6 +580,8 @@ impl EngineCore {
             plugins.clone(),
             data_dir,
         );
+        // Plugins' `improve_prompt` ops run on them.
+        plugins.agents().set_hidden_forks(hidden_forks.clone());
         Ok(Self {
             sessions,
             doc_host,

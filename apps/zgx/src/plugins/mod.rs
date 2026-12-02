@@ -2372,6 +2372,16 @@ impl Bridge {
                     if let Some(device) = &device {
                         params["device"] = json!(device);
                     }
+                    // Improving a prompt is held to the chat shown: said here,
+                    // by the window, never by what the plugin asked.
+                    if op.starts_with("improve_prompt")
+                        && let Some(b) = me.upgrade()
+                    {
+                        let shown = text(&b.host.shared("zend.page_session", Value::Nil).signal().with_untracked(Value::clone));
+                        if !shown.is_empty() {
+                            params["shown"] = json!(shown);
+                        }
+                    }
                     if op == "listen" {
                         // (An empty list may come as an empty table: none.)
                         params["listeners"] = if asked["listeners"].is_array() { asked["listeners"].clone() } else { json!([]) };
