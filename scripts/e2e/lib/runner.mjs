@@ -201,7 +201,9 @@ async function runFlow(name) {
     const appEnv = {...base, HOME: dirs.apphome, DISPLAY: display, ZGX_CHECK: '0', ZGX_OFFSCREEN: '1', ZGX_POPUP_WINDOWS: '0',
       ZGX_ACCESSIBILITY: '0', ZGX_INSPECT_SOCKET: '1', ZGX_CLIPBOARD: 'memory',
       ZEND_ZGX_ENGINE_SPAWN: '0', ZEND_ZGX_ENGINE_PORT: String(port), ZEND_ZGX_ENGINE_DATA: dirs.data, ZEND_ZGX_PLUGIN_LOG: '1',
-      ZEND_IPC_PORT: String(port), ZEND_DATA_DIR: dirs.data};
+      ZEND_IPC_PORT: String(port), ZEND_DATA_DIR: dirs.data,
+      // X client libraries this machine lacks, taken from the build container (run.sh).
+      ...(existsSync(join(BIN, 'lib')) ? {LD_LIBRARY_PATH: join(BIN, 'lib')} : {})};
     const app = start('window', join(BIN, 'zend-zgx'), ['main'], {env: appEnv, log: logs.app});
     const sock = join(dirs.tmp, `zgx-inspect-${process.getuid()}`, `${app.pid}.sock`);
     await until('the window\'s inspect socket', () => existsSync(sock) || app.exitCode !== null, 90000, 300);

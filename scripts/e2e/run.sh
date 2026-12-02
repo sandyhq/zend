@@ -51,8 +51,16 @@ if [ "${E2E_SKIP_BUILD:-0}" != 1 ] || [ ! -x "$bin/zend-zgx" ]; then
     (cd apps/zgx && cargo build --locked --bin zend-zgx --target-dir /opt/target/e2e-zgx)
     zgx=$(infra/dev/zgx.sh --install-only)
     cp /opt/target/e2e/debug/zend-engine /opt/target/e2e/debug/examples/rpc_call /opt/target/e2e-zgx/debug/zend-zgx "$zgx" /src/target/e2e/bin/
+    mkdir -p /src/target/e2e/bin/libs
+    for l in libxkbcommon-x11.so.0 libxcb-xkb.so.1; do cp -L /usr/lib/x86_64-linux-gnu/$l /src/target/e2e/bin/libs/; done
   ' >&2 || { echo "setup: the build failed" >&2; exit 2; }
-  cp "$root/target/e2e/bin/"* "$bin/" && rm -rf "$root/target/e2e/bin"
+  rm -rf "$bin/libs" "$bin/lib"
+  cp -r "$root/target/e2e/bin/"* "$bin/" && rm -rf "$root/target/e2e/bin"
+  # The window dlopens libxkbcommon-x11 (winit on X11); the host may lack it. Use the container's copy
+  # of each library only where the host has none (it keeps its own libxkbcommon and libxcb).
+  for l in "$bin"/libs/*; do
+    /sbin/ldconfig -p | grep -q " $(basename "$l") " || { mkdir -p "$bin/lib"; cp "$l" "$bin/lib/"; }
+  done
   git -C "$root" rev-parse HEAD >"$bin/.built-from" 2>/dev/null || true
 fi
 for b in zend-engine rpc_call zend-zgx zgx; do [ -x "$bin/$b" ] || { echo "setup: no $bin/$b" >&2; exit 2; }; done
