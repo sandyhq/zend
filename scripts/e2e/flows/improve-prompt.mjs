@@ -12,6 +12,17 @@ export const plugins = ['apps/zgx/plugins-dev/improve-prompt'];
 const DRAFT = 'fix the parser bug, the last token gets lost';
 const FIELD = '#chat-composer >> role:textbox';
 const fmt = b => b ? `${b.x},${b.y} ${b.w}x${b.h}` : 'none';
+// Waits until `target` stays where it is (the composer grows and glides as a
+// draft changes): a box and a picture of it must come from one layout.
+async function settled(t, target) {
+  let prev = fmt(t.box(target));
+  for (let i = 0; i < 20; i++) {
+    await t.sleep(300);
+    const now = fmt(t.box(target));
+    if (now === prev) return;
+    prev = now;
+  }
+}
 const disjoint = (a, b) => a.x + a.w <= b.x || b.x + b.w <= a.x || a.y + a.h <= b.y || b.y + b.h <= a.y;
 
 export async function run(t) {
@@ -108,6 +119,7 @@ export async function run(t) {
   t.check('the composer holds the improved text', t.wait(FIELD, 10000, '--text', IMPROVED.split('\n')[0]));
   t.check('the strip says the draft was replaced', t.wait('#improve-accepted', 5000));
   const accepted = t.check('the Undo button is offered', t.wait('#improve-undo', 5000));
+  if (accepted) await settled(t, '#improve-undo');
   const shot = t.shoot();
   const undo = accepted ? t.box('#improve-undo') : null;
   const undoPic = undo && undo.w > 0 && undo.h > 0 && shot ? crop(shot, undo) : null;
