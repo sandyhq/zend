@@ -1,6 +1,6 @@
 # Example plugins
 
-Twelve plugins, each proving one thing Zend's plugins can do. They are **not built in**: install one by copying its folder into a Zend data dir's `plugins/`, then sign it or allow it (`install.sh` does both for a scratch engine).
+Thirteen plugins, each proving one thing Zend's plugins can do. They are **not built in**: install one by copying its folder into a Zend data dir's `plugins/`, then sign it or allow it (`install.sh` does both for a scratch engine).
 
 | Folder | Proves | Asks for | Who signs it |
 |---|---|---|---|
@@ -11,6 +11,7 @@ Twelve plugins, each proving one thing Zend's plugins can do. They are **not bui
 | `delegation` | Telling every chat's agent how to work (`session.instructions`): its rules for delegating through Zend (`create_chats`, end the turn and take the `[Zend event: …]` message, one level deep) go whole into the system prompt of every Pi chat, child sessions and subagents too. The text is its `rules` setting (Settings → Delegation, the rules by default; emptied, it tells them nothing), and that page shows what your agents get now. Its service tells them the rules on a device whose window never opened | `service`, `session.instructions` | you: telling your agents is always asked, even for your own |
 | `compact-sidebar` | Replacing a whole screen module (`ui.override` of `@app/screens/shell/sidebar`, wrapping `@app-original`) | `ui.replace` | you: loads once you've allowed `ui.replace` |
 | `focus` | A title-bar button (`zend.place` at `#titlebar-actions`) and a filtered sidebar (`sidebar.filter`) | `ui.add`, `ui.change` | another account: the consent sheet shows "Made by @…" |
+| `improve-prompt` | A row in the composer's Functions panel (the slot `zend.composer.functions`, in a template that has one) that rewrites your draft with the chat's own context through a hidden fork (`zend.improve_prompt`): a strip above the composer (`zend.composer.above`) shows the original and the improved text with Accept and Discard; Accept replaces the draft and shows Undo. Only a local Pi chat gets the row; the result belongs to the chat and the exact draft it was asked for | `ui.add`, `draft`, `prompts.improve` | you: rewriting text spends usage, so it is always asked |
 | `notes-tool` | Luau tools agents call through Zend's MCP server (`count_words`, `open_chat`) | `tools`, `sessions.read` | you |
 | `ping` | A message between two of your devices, and back | `ui.add`, `devices` | you, installed on both devices |
 | `session-status` | A node placed in each chat's header that reads its session (`zend.need("session")`); placed where there's none, Settings says why | `ui.add`, `sessions.read` | you |

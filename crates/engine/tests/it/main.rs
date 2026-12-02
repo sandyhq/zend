@@ -134,3 +134,4 @@ mod warm_start;
 mod agents_die_with_engine;
 mod worker;
 mod worker_window;
+mod hidden_fork;

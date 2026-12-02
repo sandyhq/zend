@@ -93,6 +93,8 @@ const INBOX: usize = 256;
 /// How many of the requests to the app are kept (the app has run every
 /// earlier one).
 const REQUESTS: usize = 32;
+/// The most bytes `zend.compose_replace` takes (a longer text is refused).
+const REPLACE_MAX: usize = 20_000;
 /// The most a menu item's label says.
 const LABEL: usize = 60;
 /// Plugin ids that are Zend's own.
@@ -2370,6 +2372,16 @@ impl Bridge {
                     if let Some(device) = &device {
                         params["device"] = json!(device);
                     }
+                    // Improving a prompt is held to the chat shown: said here,
+                    // by the window, never by what the plugin asked.
+                    if op.starts_with("improve_prompt")
+                        && let Some(b) = me.upgrade()
+                    {
+                        let shown = text(&b.host.shared("zend.page_session", Value::Nil).signal().with_untracked(Value::clone));
+                        if !shown.is_empty() {
+                            params["shown"] = json!(shown);
+                        }
+                    }
                     if op == "listen" {
                         // (An empty list may come as an empty table: none.)
                         params["listeners"] = if asked["listeners"].is_array() { asked["listeners"].clone() } else { json!([]) };
@@ -3767,6 +3779,22 @@ impl Bridge {
             move |to| {
                 if let Some(b) = me.upgrade() {
                     b.request("open", "", to);
+                }
+            }
+        });
+        // The whole draft replaced (a plugin allowed "draft"; the capability
+        // is checked by the host before this runs): one edit in the composer,
+        // a text over `REPLACE_MAX` bytes refused whole, never cut.
+        host.action("zend.compose.replace", {
+            let me = me.clone();
+            move |text_| {
+                if let Some(b) = me.upgrade() {
+                    let words = text(&text_);
+                    if words.len() > REPLACE_MAX {
+                        eprintln!("zend-zgx: a plugin's replacement of the draft is over {REPLACE_MAX} bytes, refused");
+                    } else {
+                        b.request("compose_replace", "", Value::from(words.as_str()));
+                    }
                 }
             }
         });

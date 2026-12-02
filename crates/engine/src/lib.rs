@@ -72,6 +72,7 @@ mod http_error;
 pub mod instance_lock;
 pub mod local_import;
 pub mod heap;
+pub mod hidden_fork;
 pub mod managed;
 mod hosted_models;
 pub mod live_visuals;
@@ -269,6 +270,9 @@ pub struct EngineCore {
     pub local_import: Option<local_import::LocalImporter>,
     /// Plugins under `{data}/plugins/` (the plugins contract).
     pub plugins: plugins::Plugins,
+    /// Hidden forks of chats ([`hidden_fork`]): one instruction on a native
+    /// copy of a Pi chat's session, leaving nothing.
+    pub hidden_forks: hidden_fork::HiddenForks,
     workspace_scope: WorkspaceScope,
     /// Auth service (attached by [`Engine::run`]; a lazy dev-mode instance otherwise).
     auth: std::sync::Mutex<Option<Auth>>,
@@ -352,7 +356,12 @@ impl EngineCore {
         // SIGKILL, a crash) are ended; ours are recorded for the next one
         // to do the same. Only with the data dir's lock held.
         let agent_ledger = zend_harness::process::registry::attach(data_dir);
-        zend_harness::process::registry::sweep_in_background(data_dir);
+        // A killed engine's hidden-fork scopes, listed before any fork of
+        // this one runs, go once the agents it left (a fork's Pi) are ended.
+        let left_scopes = hidden_fork::leftover_scopes(data_dir);
+        zend_harness::process::registry::sweep_in_background_then(data_dir, move || {
+            hidden_fork::remove_scopes(left_scopes)
+        });
         let legacy_uploads_root = profile.claim_legacy_uploads_root()?;
         let device_id = load_or_create_device_id(data_dir)?;
         // This device's harness enablement (Settings → Providers) rides the
@@ -563,6 +572,16 @@ impl EngineCore {
         plugins.start();
         let child_events =
             child_events::spawn(sessions.clone(), doc_host.clone(), workspace.clone(), uploads.clone());
+        let hidden_forks = hidden_fork::HiddenForks::new(
+            sessions.clone(),
+            doc_host.clone(),
+            workspace.clone(),
+            registry.clone(),
+            plugins.clone(),
+            data_dir,
+        );
+        // Plugins' `improve_prompt` ops run on them.
+        plugins.agents().set_hidden_forks(hidden_forks.clone());
         Ok(Self {
             sessions,
             doc_host,
@@ -583,6 +602,7 @@ impl EngineCore {
             device_id,
             local_import,
             plugins,
+            hidden_forks,
             workspace_scope: profile.scope(),
             auth: std::sync::Mutex::new(None),
             links: std::sync::Mutex::new(None),
@@ -751,7 +771,8 @@ impl EngineCore {
         .with_remote_terminals(self.remote_terminals.clone())
         .with_harness_updates(self.harness_updates.clone())
         .with_viewport_focus(self.viewport_focus.clone())
-        .with_plugins(self.plugins.clone());
+        .with_plugins(self.plugins.clone())
+        .with_hidden_forks(self.hidden_forks.clone());
         if let Some(links) = self.links() {
             rpc = rpc.with_links(links);
         }

@@ -3424,6 +3424,10 @@ struct AgentsParams {
     args: serde_json::Value,
     #[serde(default)]
     device: Option<String>,
+    /// The chat the window shows, which the window itself says (never the
+    /// plugin): what `improve_prompt` is held to (agents/improve).
+    #[serde(default)]
+    shown: Option<String>,
     #[serde(default)]
     listeners: Vec<ListenerParam>,
 }
@@ -3477,6 +3481,13 @@ impl Plugins {
         }
         let mut args = if p.args.is_object() { p.args } else { serde_json::json!({}) };
         args["op"] = serde_json::json!(p.op);
+        if agents::is_improve_op(&p.op) {
+            // This device's chats only: the op refuses a device, whichever it is.
+            if let Some(device) = p.device.as_deref().map(str::trim).filter(|d| !d.is_empty()) {
+                args["device"] = serde_json::json!(device);
+            }
+            return agents_reply(self.inner.agents.call_shown(&p.plugin, args, p.shown.as_deref()).await);
+        }
         let target = p.device.map(|d| d.trim().to_owned()).filter(|d| !d.is_empty() && *d != self.inner.device_id);
         let Some(target) = target else {
             return agents_reply(self.inner.agents.call(&p.plugin, args).await);
@@ -3558,6 +3569,9 @@ impl Plugins {
         }
         // A window's own (the default for new chats is that window's), or
         // only the window here says what it listens for.
+        if agents::is_improve_op(&p.op) {
+            return Refusal::new(reason::BAD_CALL, format!("\"{}\" runs on this device's own chats only", p.op)).to_json();
+        }
         if matches!(p.op.as_str(), "set_default_model" | "listen") {
             return Refusal::new(reason::BAD_CALL, format!("\"{}\" is a window's own, on its device", p.op)).to_json();
         }

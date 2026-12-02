@@ -213,8 +213,9 @@ files_api.search = function(): any
 end
 local chat_store = store :: any
 for name, f in chat_store do
-	-- (A sent prompt's id is the store's own: its row is keyed by it.)
-	if type(f) == "function" and name ~= "new_id" then
+	-- (A sent prompt's id is the store's own: its row is keyed by it. `replace`
+	-- is only the draft's, which the composer here is real for.)
+	if type(f) == "function" and name ~= "new_id" and name ~= "replace" then
 		chat_store[name] = function() end
 	end
 end
@@ -1693,5 +1694,40 @@ end)
 -- The theme, for captures (as ui/chat_fixture.luau's).
 ui.command { id = "theme_light", title = "Light theme", run = function() ui.theme.follow_system(false); ui.theme.current:set("zend-light") end }
 ui.command { id = "theme_dark", title = "Dark theme", run = function() ui.theme.follow_system(false); ui.theme.current:set("zend-dark") end }
+-- The owner's template has a Functions panel beside the composer's +; its head
+-- is the slot plugins add rows to. Here it is shown only when a test sets this.
+local functions_on = ui.state("shell_fixture.functions", false)
+local functions_value = ui.state("shell_fixture.functions_value", nil :: string?)
+ui.contribute {
+	target = "#composer-toolbar",
+	before = ui.show(function(): boolean
+		return functions_on:get()
+	end, function(): Node
+		return require("@ds/dropdown") {
+			value = functions_value,
+			items = {},
+			list_when = function(): boolean
+				return false
+			end,
+			search = false,
+			width = 300,
+			bottom_up = true,
+			placement = { side = "top", align = "start", offset = 8 },
+			label = "Functions",
+			head = ui.slot("zend.composer.functions", { w_full = true, gap = "$space.1", p = "$space.1" }),
+			trigger = function(menu: any): Node
+				return require("@ds/button") {
+					tone = "secondary",
+					shape = "pill",
+					size = "sm",
+					label = "Functions",
+					on_click = function()
+						menu.toggle()
+					end,
+				}
+			end,
+		}
+	end),
+}
 local shell = require("@app/screens/shell")
 return shell()

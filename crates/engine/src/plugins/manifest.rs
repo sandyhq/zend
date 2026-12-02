@@ -28,6 +28,9 @@ pub const KNOWN_PERMISSIONS: &[&str] = &[
     "notifications",
     "navigate",
     "compose",
+    // Reading the message box's draft and rewriting it (`zend.draft()`,
+    // `zend.compose_replace(text)`).
+    "draft",
     "network",
     "clipboard",
     "files",
@@ -56,6 +59,9 @@ pub const KNOWN_PERMISSIONS: &[&str] = &[
     // Instructions for your chats' agents, in full in their system prompt
     // (plugins/agents, plugins/instructions).
     "session.instructions",
+    // Rewriting text with a chat's context and model; spends usage
+    // (plugins/agents/improve).
+    "prompts.improve",
 ];
 
 /// Ids the app keeps for itself.

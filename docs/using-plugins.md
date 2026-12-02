@@ -22,6 +22,8 @@ Read the list. Most permissions are narrow (add a page, read chat titles). A few
 | `messages.send` | it can send messages and start chats as you |
 | `session.instructions` | it writes into your agents' system prompt: they follow its text in every chat |
 | `accounts.switch`, `accounts.pin`, `models.set` | it changes which account or model your chats use |
+| `draft` | it reads what you have typed in the message box before you send it, and can replace it (Ctrl+Z brings it back) |
+| `prompts.improve` | it runs a hidden copy of one of your Pi chats' agents on text it gives, with that chat's history, on your usage. The copy adds nothing to the chat, but the text and the chat's context go to the model provider |
 
 These are asked every time they are new, even for plugins you made yourself. The full list: plugin guide, "Permissions".
 

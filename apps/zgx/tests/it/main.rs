@@ -10,6 +10,7 @@ mod archived_list;
 mod chat_drafts;
 mod chat_drop;
 mod chat_paste;
+mod compose_replace;
 mod chat_window;
 mod cli;
 mod composer_tray;

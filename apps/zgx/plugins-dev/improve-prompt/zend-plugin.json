@@ -1,0 +1,12 @@
+{
+  "id": "improve-prompt",
+  "name": "Improve prompt",
+  "version": "0.1.0",
+  "description": "A row in the composer's Functions panel that rewrites your draft with the chat's own context (a hidden fork of a local Pi chat): a strip above the composer shows the original and the improved text to accept, discard or undo.",
+  "entry": "init.luau",
+  "permissions": [
+    "ui.add",
+    "draft",
+    "prompts.improve"
+  ]
+}

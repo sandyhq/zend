@@ -17,13 +17,14 @@
 --     zend.device   { id, name } where you're working
 --     zend.devices  { { id, name, here } } your devices
 --     zend.appearance  "light" | "dark"
+--     zend.draft    the message box's text in the chat shown ("draft")
 -- - **What records are made from**, for the host alone (no plugin reads
 --   these; each reads its own `plugin.<id>.records`, holding only what it
 --   was allowed, src/plugins/records.rs):
 --     plugins.profile      { id, name, username, avatar, email }
 --     plugins.hide_emails  Settings → General's "hide email addresses"
 -- - **What plugins ask**, through the host's actions (zend.open,
---   zend.compose.insert, a plugin's toast), arriving here as requests in
+--   zend.compose.insert, zend.compose.replace, a plugin's toast), arriving here as requests in
 --   `plugins.request`: done in order, each once.
 -- - **When a template or plugin fails**, Zend's own takes its place: never
 --   a placeholder. The host hears every script error and drops whichever
@@ -101,6 +102,8 @@ local out = {
 	appearance = ui.shared("zend.appearance", "dark"),
 	page_session = ui.shared("zend.page_session", nil :: string?),
 	profile_id = ui.shared("zend.profile_id", nil :: string?),
+	-- The draft in the chat shown (read by a plugin allowed "draft").
+	draft = ui.shared("zend.draft", ""),
 	profile = ui.shared("plugins.profile", {} :: any),
 	hide_emails = ui.shared("plugins.hide_emails", true),
 }
@@ -131,6 +134,12 @@ ui.effect(function()
 	})
 	if out.profile_id:peek() ~= id then
 		put(out.profile_id, id)
+	end
+end)
+ui.effect(function()
+	local text = ChatShared.text:get()
+	if out.draft:peek() ~= text then
+		put(out.draft, text)
 	end
 end)
 ui.effect(function()
@@ -187,6 +196,10 @@ local function run(r: any)
 		end
 	elseif r.kind == "compose" and type(r.value) == "string" then
 		chat.store.insert(string.sub(r.value, 1, 20000))
+	elseif r.kind == "compose_replace" and type(r.value) == "string" then
+		-- A plugin allowed "draft" rewrote the draft: one edit in the
+		-- composer, so one undo brings the words before it back.
+		chat.store.replace(r.value)
 	elseif r.kind == "compose_comment" and type(r.value) == "table" and type(r.title) == "string" then
 		-- A plugin's review comment on a file or a diff (the host checked
 		-- "compose"): a comment chip on the session's draft, as the files

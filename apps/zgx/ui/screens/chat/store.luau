@@ -347,6 +347,25 @@ function M.insert(text: string, inline: boolean?)
 	shared.focus:add(1)
 end
 
+-- The draft's whole text replaced (a plugin's `zend.compose_replace`), as
+-- one edit of the field itself, so Ctrl+Z brings the words before it back
+-- and the next undo the edit before that: the field's select-all and
+-- paste, one native undo step. The state alone when no field is mounted.
+function M.replace(text: string)
+	local ok, Dictation = pcall(require, "@app/screens/chat/dictation")
+	local el: any = if ok then Dictation.editor_of("main") else nil
+	if el and el:select_all() and el:replace_selection(text) then
+		-- (The state follows the field; set too for a host whose field
+		-- doesn't write back at once.)
+		if shared.text:peek() ~= text then
+			shared.text:set(text)
+		end
+	else
+		shared.text:set(text)
+	end
+	shared.focus:add(1)
+end
+
 -- A visual's answers (`ui.answer`, ds/visual_answer) go into the draft of
 -- the chat it's in, wherever that draft is (the composer, or kept for a
 -- chat not shown); a subagent's doc is its root chat's. Never sent.

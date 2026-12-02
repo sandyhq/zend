@@ -84,3 +84,42 @@ the fallback prompt. At every turn's end the driver emits `NativeTurn`
 before `Done`; `leaf` is none when the turn took a Pi command (`/session`,
 answered by RPC, kept nowhere) or a prompt Pi refused, and the engine marks
 no fork point there.
+
+A `strict` fork (`NativeFork::strict`) never falls back: a failed copy, cut
+or reopen is the run's error (`Pi native fork failed: …`), before any
+prompt reaches Pi. A hidden fork (`NativeFork::hidden`, `HiddenRun`, strict
+by definition; verified against 1.7.0 and 0.85.1 by
+scripts/check/pi-tool-block.sh) keeps the staging folder, the kept file and
+Pi's own `--session-dir` inside its `scope`; its store writes no index entry
+(`Store::unindexed`); it never sends `set_steering_mode` (Pi persists it in
+its global settings) and never takes its prompt as a Pi command: the
+prompt is literal, sent as text, never rendered as a native invocation, and
+the engine refuses one starting with `/` (`invalid_instruction`); it refuses a
+sandbox and a resume. Its Pi gets `ZEND_HIDDEN_FORK=1`, and its scratch files
+live in the scope. It is one prompt, one answer: the harness ends the run on
+the first `compaction_start` (as too big), `auto_retry_start` or
+`extension_error`, and stops Pi; an interrupt during the copy or the startup
+reaps every process the fork started. Its extensions (`mcp::configure_hidden`): first
+`guard.mjs`, whose `tool_call` hook answers every call (built-in, Zend's, a
+plugin's, the owner's extensions') with `{block: true, terminate: true}`
+before it runs (extensions.md: `terminate` ends the agent after a batch of
+only terminating results), whose `turn_start` aborts every turn after the
+first (alone, either keeps both versions to one request), and whose
+`session_before_compact` cancels (Pi 1.7.0 has no per-process switch for
+compaction or retry: its setters save the owner's global settings); then Zend's bridge
+from the snapshot file `zend_tools` (`ZEND_PI_MCP={"snapshot":…}`: no server
+process, no token; `RunRequest::mcp` is dropped), then each plugin server's
+bridge with `hidden: true` (initialize, `tools/list`, stop and wait for its
+exit, killing it after a grace, at `session_start`, before the first prompt;
+a failed listing fails the run). Every tool stays registered
+exactly as a normal run registers it, so the request's tool list and system
+prompt equal the source's; each `execute` throws.
+
+The engine's caller is `crates/engine/src/hidden_fork.rs` (ADR 0009). It
+makes the scope `<data>/hidden-forks/<uuid>/`, writes the snapshot there
+(`zend-tools.json`, the chat's Zend instructions and `tools/list` read from
+the engine's own MCP endpoint with a grant it drops once read), forks at the
+source's last complete reply, holds the scope's lease in
+`RunControls::execution_lease` until Pi is reaped, then reads the raw usage
+of the fork's first own reply from the session file in the scope (`usage`:
+`input`, `cacheRead`, `cacheWrite`) and removes the scope.

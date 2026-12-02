@@ -284,6 +284,10 @@ struct Inner {
     /// it never removes a prompt a turn is starting from, nor races a
     /// dispatch to the resume id ([`SessionsEngine::rewind`]).
     chat_gates: Mutex<HashMap<String, Arc<tokio::sync::RwLock<()>>>>,
+    /// Per chat: dispatches that arrived and haven't returned yet, a run
+    /// waiting out a held checkout (its gate let go) among them
+    /// ([`SessionsEngine::try_hold_idle`]).
+    sends_arriving: Mutex<HashMap<String, usize>>,
     /// Per chat: messages a Stop claimed in this engine's life, the ones it
     /// named and the rows its sender had (see
     /// [`SessionsEngine::cancel_sent_messages`]). A send checks it as the last
@@ -529,6 +533,7 @@ impl SessionsEngine {
                 revivals: Mutex::new(HashMap::new()),
                 revivals_starting: Mutex::new(std::collections::HashSet::new()),
                 chat_gates: Mutex::new(HashMap::new()),
+                sends_arriving: Mutex::new(HashMap::new()),
                 cancelled_sends: Mutex::new(HashMap::new()),
                 handover_hold: Mutex::new(None),
                 held_checkouts: Mutex::new(Vec::new()),
@@ -1156,6 +1161,45 @@ impl SessionsEngine {
         crate::peer_chats::PeerChats::new(self.inner.journal.dir())
     }
 
+    /// Where a hidden fork of `chat_id` ([`crate::hidden_fork`]) reads the
+    /// Zend tools a run of it would be given, as [`Inner::zend_mcp`] decides
+    /// them: `Ok(None)` when a run gets no Zend server at all, the engine's
+    /// endpoint and the run's own origin (chat, device, side chats only,
+    /// waits) when it serves one, and an error when a run would get the
+    /// stdio server, whose list can't be read in this process.
+    pub(crate) fn hidden_fork_mcp(
+        &self,
+        chat_id: &str,
+        harness_id: HarnessId,
+        waits: bool,
+    ) -> Result<Option<(Arc<zend_mcp::http::McpHttpServer>, zend_mcp::Origin)>, &'static str> {
+        if crate::managed::mcp_executable().is_none() {
+            return Ok(None);
+        }
+        let endpoint = lock(&self.inner.mcp_endpoint).clone();
+        match endpoint {
+            Some(endpoint) => Ok(Some((
+                endpoint,
+                zend_mcp::Origin {
+                    chat_id: Some(chat_id.to_owned()),
+                    device_id: Some(self.inner.device_id.clone()),
+                    side_chats_only: self.inner.side_chats_only(chat_id, harness_id),
+                    waits_on_background: waits,
+                },
+            ))),
+            None if self.inner.ipc_port.load(std::sync::atomic::Ordering::Relaxed) != 0 => {
+                Err("Zend's tools for this chat come from a separate server this engine can't read them from")
+            }
+            None => Ok(None),
+        }
+    }
+
+    /// Whether `path` lies in a paired server's working copy
+    /// ([`crate::peer_copies`]).
+    pub(crate) fn in_peer_copy(&self, path: &std::path::Path) -> bool {
+        self.inner.copies().is_some_and(|copies| copies.holds(path))
+    }
+
     /// Local experimental bootstrap. No Submit, empty user entry or title request.
     pub async fn start_idle(
         &self,
@@ -1284,6 +1328,7 @@ impl SessionsEngine {
         stops_seen: Option<u64>,
         idle: bool,
     ) -> Result<String, EngineError> {
+        let _arriving = Arriving::new(&self.inner, chat_id);
         let gate = self.inner.chat_gate(chat_id);
         let mut request = request;
         // A checkout being changed (its branch renamed, its folder moving):
@@ -2621,6 +2666,16 @@ impl SessionsEngine {
     /// its branch or folder waits for.
     pub fn turn_busy(&self, chat_id: &str) -> bool {
         self.turn_in_flight(chat_id) || self.turn_starting(chat_id) || self.revival_pending(chat_id)
+    }
+
+    /// Alone with an idle chat, without waiting: `None` when a turn runs or
+    /// is on its way (a send that arrived and hasn't returned, one waiting
+    /// out a held checkout too). While the guard is held no run of the chat
+    /// starts, so its session file stays as it is (a hidden fork copies it).
+    pub fn try_hold_idle(&self, chat_id: &str) -> Option<tokio::sync::OwnedRwLockWriteGuard<()>> {
+        let alone = self.inner.chat_gate(chat_id).try_write_owned().ok()?;
+        let arriving = lock(&self.inner.sends_arriving).get(chat_id).copied().unwrap_or(0);
+        (arriving == 0 && !self.turn_busy(chat_id)).then_some(alone)
     }
 
     /// Hold the checkout rooted at `root` while its branch is renamed or its
@@ -4849,6 +4904,32 @@ type CheckoutGate = Arc<tokio::sync::RwLock<Option<PathBuf>>>;
 /// each of its chats' agents to stop).
 const CHECKOUT_WAIT: std::time::Duration = std::time::Duration::from_secs(150);
 
+/// One dispatch of a chat, counted from its arrival until it returns
+/// ([`Inner::sends_arriving`]).
+struct Arriving {
+    inner: Arc<Inner>,
+    chat_id: String,
+}
+
+impl Arriving {
+    fn new(inner: &Arc<Inner>, chat_id: &str) -> Self {
+        *lock(&inner.sends_arriving).entry(chat_id.to_owned()).or_default() += 1;
+        Self { inner: inner.clone(), chat_id: chat_id.to_owned() }
+    }
+}
+
+impl Drop for Arriving {
+    fn drop(&mut self) {
+        let mut arriving = lock(&self.inner.sends_arriving);
+        if let Some(count) = arriving.get_mut(&self.chat_id) {
+            *count = count.saturating_sub(1);
+            if *count == 0 {
+                arriving.remove(&self.chat_id);
+            }
+        }
+    }
+}
+
 /// A checkout held while its branch is renamed or its folder moves
 /// ([`SessionsEngine::hold_checkout`]); let go as it drops.
 pub struct CheckoutHold {
@@ -5642,6 +5723,7 @@ async fn drive_run(
             session_file: native.session_file,
             leaf: native.leaf,
             fallback_prompt: request.prompt.clone(),
+            ..Default::default()
         });
         request.prompt = format!("{bare_prompt}{notes}");
     }

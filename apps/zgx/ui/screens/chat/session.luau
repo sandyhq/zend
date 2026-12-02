@@ -135,6 +135,8 @@ local function Session(id: Id?): Node
 	local offset = shared.offset
 	local room = Dock.room(function(): number
 		return shared.dock_h:get()
+	end, function(): number
+		return Dock.above_h:get()
 	end)
 	-- Another session opened: where it was left (its place kept as the
 	-- reader left it), else its latest; the one left keeps its place for

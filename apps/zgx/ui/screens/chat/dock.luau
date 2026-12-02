@@ -11,8 +11,12 @@
 --                         8 above them), which has no surface of its own;
 --                         its height with one line of draft
 --   Dock.page_pad()       the page's bottom padding: to the footer's line
---   Dock.room(height)     the transcript's `foot`, from the
---                         docked composer's measured height
+--   Dock.room(height, above?)   the transcript's `foot`, from the
+--                         docked composer's measured height and what
+--                         `above` gives over it (Dock.above_h for the window's
+--                         composer)
+--   Dock.Above()          the slot "zend.composer.above" in the window's
+--                         composer, measured into Dock.above_h
 --   Dock.Dock { height, composer, id? }   the composer at the page's foot,
 --                         as wide as the conversation's column, its height
 --                         measured into `height`; the page under it takes
@@ -48,12 +52,34 @@ function M.page_pad(): any
 	return ui.raw(M.FOOTER + M.GAP, "the docked composer's footer line and its gap to the foot")
 end
 
-function M.room(height: () -> number): { foot: () -> number }
+-- The height of what plugins show over the window's composer in the slot
+-- "zend.composer.above" (a strip over the draft), its gap too: 0 with none.
+-- The app measures it (Dock.Above), not a plugin: nothing a plugin writes
+-- moves the transcript, and it is 0 again as soon as the slot is empty, a
+-- plugin turned off or reloaded too.
+M.above_h = ui.state("chat_composer_above_h", 0)
+
+-- The slot, in a box of the app's that measures what it holds. A composer
+-- (Zend's screens/chat/composer, or a template's own copy) puts this where
+-- the slot goes: between the pinned visual and the pill.
+function M.Above(): Node
+	return ui.div {
+		w_full = true,
+		on_resize = function(size: { w: number, h: number })
+			if math.abs(M.above_h:peek() - size.h) > 0.01 then
+				M.above_h:set(size.h)
+			end
+		end,
+		ui.slot("zend.composer.above", { w_full = true }),
+	}
+end
+
+function M.room(height: () -> number, above: (() -> number)?): { foot: () -> number }
 	return {
 		-- (The viewport ends at the footer's line: what floats over it is the
-		-- composer above that.)
+		-- composer above that, and what plugins put over the composer.)
 		foot = function(): number
-			return height() - M.FOOTER
+			return height() - M.FOOTER + (if above then above() else 0)
 		end,
 	}
 end

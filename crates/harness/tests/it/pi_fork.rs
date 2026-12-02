@@ -159,6 +159,7 @@ fn native(file: &Path, leaf: &str) -> NativeFork {
         session_file: file.display().to_string(),
         leaf: leaf.into(),
         fallback_prompt: "HISTORY\n\nhi".into(),
+        ..Default::default()
     }
 }
 

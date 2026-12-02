@@ -70,6 +70,21 @@
 --       what arrives: { from = { id, name }, data, at }      ("devices")
 --   zend.open(route)    "home", { session = id }, { settings = page } ("navigate")
 --   zend.compose(text)  text into the message box, for you to send   ("compose")
+--   zend.draft()        the message box's text in the chat shown, as a
+--                        string; reactive in a build                    ("draft")
+--   zend.compose_replace(text)
+--                        the whole draft replaced, as one edit in the box
+--                        (one Ctrl+Z brings the old text back); at most
+--                        20,000 bytes, a longer text is refused         ("draft")
+--   zend.improve_prompt { chat, draft }
+--                        a promise of `draft` rewritten with the context of
+--                        the chat shown (a hidden fork of it; spends
+--                        usage; 20,000 bytes at most)        ("prompts.improve")
+--   zend.improve_prompt_available { chat }
+--                        a promise of { available = true }, or why not
+--                        ("<reason>: <words>")                ("prompts.improve")
+--   zend.improve_prompt_cancel { chat }
+--                        stops the rewrite running for the chat ("prompts.improve")
 --   zend.compose_comment { file, line, note, to?, side?, snippet?, key?, session? }
 --                        a review comment chip on a session's draft, sent as
 --                        Zend's review comments block (file:line, the note,
@@ -1200,7 +1215,7 @@ local function build(id: string)
 	-- ── Agents: usage, accounts, models, and their events ─────────────────
 	-- Each asks the engine, which checks what this device (or `device`,
 	-- another of yours) allowed this plugin: "usage.read", "accounts.read",
-	-- "accounts.switch", "accounts.pin", "models.read", "models.set",
+	-- "accounts.switch", "accounts.pin", "models.read", "models.set", "prompts.improve",
 	-- "session.instructions". Each is a promise; a
 	-- refusal fails it with "<reason>: <words>" (`zend.reason(err)`:
 	-- not_allowed, paced, already, loop, not_found, offline, …).
@@ -1278,6 +1293,30 @@ local function build(id: string)
 	-- A chat's model, effort and options ("models.read").
 	function M.chat_model(chat: string): any
 		return agents("chat_model", { chat = chat })
+	end
+
+	-- Rewrite `draft` with the context of `chat` ("prompts.improve"): a hidden
+	-- fork of the chat answers, as its next message would be written, and
+	-- nothing is kept or sent. A promise of the rewritten text; it spends
+	-- usage, takes up to two minutes, and only the chat the window shows
+	-- may be asked for (else not_shown). A refusal fails it with
+	-- "<reason>: <words>" (not_pi, remote_unpaired, source_running, busy,
+	-- too_long, timeout, …). A draft over 20,000 bytes is refused.
+	function M.improve_prompt(s: { chat: string, draft: string }): any
+		return agents("improve_prompt", { chat = s.chat, draft = s.draft })
+	end
+
+	-- Whether `chat` can be improved now ("prompts.improve"): a promise of
+	-- { available = true }, or the refusal's "<reason>: <words>" without
+	-- anything having run.
+	function M.improve_prompt_available(s: { chat: string }): any
+		return agents("improve_prompt_available", { chat = s.chat })
+	end
+
+	-- Stop the rewrite running for `chat` ("prompts.improve"): a promise of
+	-- { cancelled = <whether one was running> }.
+	function M.improve_prompt_cancel(s: { chat: string }): any
+		return agents("improve_prompt_cancel", { chat = s.chat })
 	end
 
 	-- Set a chat's model, effort or options ("models.set"), for its next
@@ -1390,6 +1429,20 @@ local function build(id: string)
 
 	function M.compose(text: string)
 		ui.invoke("zend.compose.insert", text)
+	end
+
+	-- The draft in the message box of the chat shown ("draft"): its text,
+	-- as the person has typed it; in a build it changes as they type.
+	-- (Made as it's read: a plugin without "draft" has no such key.)
+	function M.draft(): string
+		return ui.shared("zend.draft", ""):get() or ""
+	end
+
+	-- The whole draft replaced by `text` ("draft"), at most 20,000 bytes: as
+	-- one edit of the box, so Ctrl+Z gives back what was there. Nothing is
+	-- sent; the person does that.
+	function M.compose_replace(text: string)
+		ui.invoke("zend.compose.replace", text)
 	end
 
 	-- A show_visual script drawn as a chat draws an agent's (zend): its

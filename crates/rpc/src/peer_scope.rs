@@ -481,7 +481,8 @@ pub fn peer_scope(method: &str, op: Option<&str>) -> Option<Scope> {
         | m::SERVE_PLUGIN_CALL
         | m::SERVE_PLUGIN_AGENTS
         | m::CHECK_PLUGIN_KEY
-        | m::SET_BUILTIN_PLUGINS => Never,
+        | m::SET_BUILTIN_PLUGINS
+        | m::HIDDEN_FORK_PROBE => Never,
 
         _ => return None,
     })
