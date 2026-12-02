@@ -4448,51 +4448,10 @@ fn compose_replace_one_undo_step() {
 // --- Improve prompt (plugins-dev/improve-prompt) ---
 
 /// The Functions panel of the owner's template (a Dropdown beside the
-/// composer's +, its head the slot `zend.composer.functions`), played by a
-/// plugin of the test's own placed in Zend's real composer toolbar: the
-/// panel's rows are built while it is open and gone when it closes, as there.
-fn functions_host() -> (tempfile::TempDir, Item) {
-    own_plugin(
-        "fnhost",
-        &["ui.add"],
-        r##"
-local zend = require("./zend")("fnhost")
-local Dropdown = require("@ds/dropdown")
-local Button = require("@ds/button")
-zend.place {
-    at = "#composer-toolbar",
-    before = function(): Node
-        local value = ui.use_state(nil :: string?)
-        return Dropdown {
-            value = value,
-            items = {},
-            list_when = function(): boolean
-                return false
-            end,
-            search = false,
-            width = 300,
-            bottom_up = true,
-            placement = { side = "top", align = "start", offset = 8 },
-            label = "Functions",
-            head = ui.slot("zend.composer.functions", { w_full = true, gap = "$space.1", p = "$space.1" }),
-            trigger = function(menu: any): Node
-                return Button {
-                    tone = "secondary",
-                    shape = "pill",
-                    size = "sm",
-                    label = "Functions",
-                    on_click = function()
-                        menu.toggle()
-                    end,
-                }
-            end,
-        }
-    end,
-}
-"##,
-    )
-}
-
+/// composer's +, its head the slot `zend.composer.functions`) is in the shell
+/// fixture, hidden until `shell_fixture.functions` is set: in Zend's real
+/// composer toolbar, its rows built while it is open and gone when it closes,
+/// as there. (The slot is the app's: a plugin can't make a `zend.` one.)
 const OLD: &str = "fix bug";
 const NEW: &str = "Fix the bug in the parser";
 
@@ -4500,9 +4459,9 @@ const NEW: &str = "Fix the bug in the parser";
 /// `available` is the engine's answer to `improve_prompt_available`. The draft
 /// is `draft` when it isn't empty.
 fn improving(available: serde_json::Value, draft: &str) -> (TestApp, Heard, Vec<tempfile::TempDir>) {
-    let (host_dir, host) = functions_host();
     let answers = json!({ "improve_prompt_available": available, "improve_prompt": NEW });
-    let (mut app, heard) = shell_drafting_with(vec![host, example("improve-prompt")], answers);
+    let (mut app, heard) = shell_drafting_with(vec![example("improve-prompt")], answers);
+    app.host.set_state("shell_fixture.functions", json_value(&json!(true))).unwrap();
     assert_eq!(app.error(), None, "{}", app.tree());
     let found = app.wait_until(|app| app.find("role:button \"Functions\"").is_some());
     let problems: Vec<String> = heard.borrow().iter().filter(|(k, _)| k.ends_with(".problem")).map(|(k, v)| format!("{k} {v}")).collect();
@@ -4511,7 +4470,7 @@ fn improving(available: serde_json::Value, draft: &str) -> (TestApp, Heard, Vec<
         app.type_text("#chat-composer >> role:textbox", draft);
         app.frames(10);
     }
-    (app, heard, vec![host_dir])
+    (app, heard, Vec::new())
 }
 
 fn open_functions(app: &mut TestApp) {
