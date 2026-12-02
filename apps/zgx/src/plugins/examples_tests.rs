@@ -4352,8 +4352,13 @@ fn shell_drafting_with(items: Vec<Item>, answer: serde_json::Value) -> (TestApp,
             let id = item.id().to_string();
             expose_own(&host, &id);
             super::locales::publish(&host, &id, Path::new(item.json["snapshot"].as_str().unwrap()));
-            for name in ["result", "ack", "menus", "toast", "problem", "open_tab", "add_page", "github_watch", "open_url", "setting_status", "cost", "store_set"] {
+            for name in ["result", "ack", "menus", "toast", "open_tab", "add_page", "github_watch", "open_url", "setting_status", "cost", "store_set"] {
                 host.action(format!("plugin.{id}.{name}"), |_| {});
+            }
+            {
+                // (What a plugin reports as wrong with itself, heard.)
+                let (heard, key) = (heard.clone(), format!("plugin.{id}.problem"));
+                host.action(key.clone(), move |v: zgx_script::Value| heard.borrow_mut().push((key.clone(), v.to_json())));
             }
             let (heard, answer) = (heard.clone(), answer.clone());
             host.async_action(format!("plugin.{id}.agents"), move |v: zgx_script::Value| {
@@ -4456,7 +4461,7 @@ local Dropdown = require("@ds/dropdown")
 local Button = require("@ds/button")
 zend.place {
     at = "#composer-toolbar",
-    after = function(): Node
+    before = function(): Node
         local value = ui.use_state(nil :: string?)
         return Dropdown {
             value = value,
@@ -4499,7 +4504,9 @@ fn improving(available: serde_json::Value, draft: &str) -> (TestApp, Heard, Vec<
     let answers = json!({ "improve_prompt_available": available, "improve_prompt": NEW });
     let (mut app, heard) = shell_drafting_with(vec![host, example("improve-prompt")], answers);
     assert_eq!(app.error(), None, "{}", app.tree());
-    assert!(app.wait_until(|app| app.find("role:button \"Functions\"").is_some()), "the Functions button: {}", app.tree());
+    let found = app.wait_until(|app| app.find("role:button \"Functions\"").is_some());
+    let problems: Vec<String> = heard.borrow().iter().filter(|(k, _)| k.ends_with(".problem")).map(|(k, v)| format!("{k} {v}")).collect();
+    assert!(found, "the Functions button; plugins' problems {problems:?}: {}", app.tree());
     if !draft.is_empty() {
         app.type_text("#chat-composer >> role:textbox", draft);
         app.frames(10);

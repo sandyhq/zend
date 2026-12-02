@@ -159,7 +159,8 @@ local function leave(label: string, tone: "secondary" | "ghost"): Node
 end
 
 local function strip(): Node
-	local accept = Button {
+	local function accept(): Node
+		return Button {
 		id = "improve-accept",
 		size = "sm",
 		label = "Accept",
@@ -171,7 +172,9 @@ local function strip(): Node
 			end
 		end,
 	}
-	local undo = Button {
+	end
+	local function undo(): Node
+		return Button {
 		id = "improve-undo",
 		size = "sm",
 		tone = "secondary",
@@ -184,6 +187,7 @@ local function strip(): Node
 			end
 		end,
 	}
+	end
 	return ui.show(function(): boolean
 		return job:get() ~= nil
 	end, ui.column {
@@ -195,21 +199,26 @@ local function strip(): Node
 		rounded = "$radius.lg",
 		bg = "$zend.secondary.bg",
 		ui.switch(phase, {
-			running = ui.row {
+			running = function(): Node
+				return ui.row {
 				w_full = true,
 				items = "center",
 				gap = "$space.3",
 				quiet("Improving your draft with this chat's context…", "improve-running"),
 				leave("Cancel", "secondary"),
-			},
-			failed = ui.row {
+			}
+			end,
+			failed = function(): Node
+				return ui.row {
 				w_full = true,
 				items = "center",
 				gap = "$space.3",
 				ui.text { id = "improve-error", field("error"), text_size = "$font.size.sm", color = "$text.primary", grow = 1 },
 				leave("Dismiss", "secondary"),
-			},
-			done = ui.column {
+			}
+			end,
+			done = function(): Node
+				return ui.column {
 				w_full = true,
 				gap = "$space.2",
 				body("Original", "improve-original", "draft"),
@@ -217,7 +226,9 @@ local function strip(): Node
 				ui.show(function(): boolean
 					local j = job:get()
 					return j ~= nil and not fresh(j)
-				end, quiet("The draft or the chat changed since; this result can no longer replace it.", "improve-note")),
+				end, function(): Node
+				return quiet("The draft or the chat changed since; this result can no longer replace it.", "improve-note")
+			end),
 				ui.row {
 					gap = "$space.2",
 					items = "center",
@@ -227,8 +238,10 @@ local function strip(): Node
 					end, accept),
 					leave("Discard", "secondary"),
 				},
-			},
-			accepted = ui.row {
+			}
+			end,
+			accepted = function(): Node
+				return ui.row {
 				w_full = true,
 				items = "center",
 				gap = "$space.3",
@@ -238,7 +251,8 @@ local function strip(): Node
 					return j ~= nil and j.applied
 				end, undo),
 				leave("Close", "ghost"),
-			},
+			}
+			end,
 		}, ui.row {}),
 	})
 end
