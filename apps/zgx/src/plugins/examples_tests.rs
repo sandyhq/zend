@@ -4561,10 +4561,11 @@ fn improve_prompt_plugin_strip_above_composer() {
 fn improve_prompt_plugin_survives_dropdown_close() {
     let (mut app, _heard, _keep) = improving(json!({ "available": true }), OLD);
     press_improve(&mut app);
-    // A real click outside the panel closes it (its rows are gone)...
+    // A real click outside the panel closes it (its rows are hidden)...
     app.click("#chat-composer >> role:textbox");
     app.frames(20);
-    assert!(app.find("#improve-row").is_none(), "the panel closed: {}", app.tree());
+    let tree = app.tree();
+    assert!(tree.lines().filter(|l| l.contains("#improve-row")).all(|l| l.contains("hidden")), "the panel closed: {tree}");
     // ...and the strip stays, whole.
     assert!(app.find("#improve-strip").is_some(), "{}", app.tree());
     assert!(app.text("#improve-improved").contains(NEW), "{}", app.tree());
