@@ -470,6 +470,13 @@
       "show_more": "Show {n} more",
       "child_of": "Child of {title}",
       "fold_children": "Fold child sessions",
+      "n_done": "{n} done",
+      "count": {
+        "waits": "{n} waiting on you",
+        "failed": "{n} failed",
+        "done": "{n} finished, not seen yet",
+        "woke": "{n} woke"
+      },
       "open_children": "Show child sessions",
       "new_section": "New section",
       "settings": "Settings",
@@ -498,7 +505,8 @@
         "projects_first": "Projects first",
         "empty_projects": "Empty projects",
         "activity": "Activity",
-        "activity_settings": "Activity settings…"
+        "activity_settings": "Activity settings…",
+        "projects": "Projects view"
       },
       "empty": "No sessions yet",
       "resize": "Resize sidebar",

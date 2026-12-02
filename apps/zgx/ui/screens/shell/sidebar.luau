@@ -246,6 +246,12 @@ end
 -- named so, else one of Cloud's; nil for none (Unknown device).
 local function device_named(name: string, project: string?): string?
 	local now = sessions.now:peek()
+	-- (The sidebar's groups carry a device's id: that, where it is one.)
+	for _, d in now.devices do
+		if d.id == name then
+			return d.id
+		end
+	end
 	local own: string? = nil
 	for _, p in now.projects do
 		if p.id == project then
@@ -325,6 +331,25 @@ local function say(word: string): string
 	return locale.s(`shell.sidebar.filter.state.{word}`)
 end
 
+-- The last segment of a chat's folder, when it isn't its project's own
+-- (a worktree, a subfolder); nil in the project's folder, in no project, or
+-- with no folder known.
+local function folder_of(cwd: string?, path: string?): string?
+	if not cwd or not path then
+		return nil
+	end
+	local function plain(p: string): string
+		local slashed = string.gsub(p, "\\", "/")
+		local q = string.gsub(slashed, "/+$", "")
+		return if q == "" then "/" else q
+	end
+	local a, b = plain(cwd), plain(path)
+	if a == b then
+		return nil
+	end
+	return string.match(a, "([^/]+)$")
+end
+
 -- The Archived shelf's sessions (the most recently moved first), as the
 -- list's rows read them.
 local shelf = ui.computed(function(): { any }
@@ -337,6 +362,11 @@ local shelf = ui.computed(function(): { any }
 	for _, c in sessions.archived:get() do
 		titles[c.id] = c.title
 	end
+	-- (Each project's own folder, by its id, for the folder a row names.)
+	local paths: { [string]: string } = {}
+	for _, p in sessions.now:get().projects do
+		paths[p.id] = p.path
+	end
 	for _, c in sessions.archived:get() do
 		table.insert(out, {
 			id = c.id,
@@ -347,7 +377,11 @@ local shelf = ui.computed(function(): { any }
 			harness = c.harness,
 			agent_icon = c.agent_icon,
 			device = names[c.device] or locale.s("shell.sidebar.unknown_device"),
+			device_id = c.device,
 			branch = c.branch,
+			-- (The folder it worked in, where that isn't its project's: the
+			-- Projects view names it, as on a live row.)
+			folder = folder_of(c.cwd, if c.project then paths[c.project] else nil),
 			-- (A child session on the shelf is a row of its own, naming its
 			-- parent.)
 			parent = c.parent,
@@ -520,6 +554,11 @@ local projects = ui.computed(function(): { ds.SidebarProject }
 	local made: { { group: ds.SidebarProject, device: string?, row: { [string]: any } } } = {}
 	local standing: { [ds.SidebarProject]: { [string]: string? } } = {}
 	local titles: { [string]: string } = {}
+	-- (Each project's own folder, by its id: not its repository group's.)
+	local paths: { [string]: string } = {}
+	for _, p in now.projects do
+		paths[p.id] = p.path
+	end
 	for _, c in now.chats do
 		titles[c.id] = c.title
 	end
@@ -537,8 +576,10 @@ local projects = ui.computed(function(): { ds.SidebarProject }
 		-- alarm, unless it's asking for you or under way. Which shelf it's
 		-- on, and its place; asleep, its corner says when it wakes. Off, none
 		-- of it.)
+		-- (Both views: Projects wears the alarm and the countdown too, none
+		-- of Activity's shelves.)
 		local act = activity.on:get()
-		if act and c.woke and (status == nil or status == "done") then
+		if c.woke and (status == nil or status == "done") then
 			status = "woke"
 		end
 		if only and not only.statuses[status or "idle"] then
@@ -552,13 +593,22 @@ local projects = ui.computed(function(): { ds.SidebarProject }
 			id = c.id,
 			title = c.title,
 			status = status :: any,
+			-- (Activity's Asleep shelf shows the wake in the time's place. The
+			-- Projects view sorts by when it moved, as every row: the wake is
+			-- `wake`, for the corner to show.)
 			time = if on_shelf == "asleep" and c.sleep_until then activity.wakes_in(c.sleep_until) else c.updated,
+			wake = if not act and c.sleep_until then activity.wakes_in(c.sleep_until) else nil,
+			asleep = if c.sleep_until then true else nil,
 			shelf = on_shelf,
 			rank = rank,
 			created = c.created,
 			agent = c.agent :: any,
 			device = names[c.device] or locale.s("shell.sidebar.unknown_device"),
+			-- (Its id tells it from a device of the same name.)
+			device_id = c.device,
 			branch = c.branch,
+			-- (The folder it works in, where that isn't its own project's.)
+			folder = folder_of(c.cwd, if c.project then paths[c.project] else nil),
 			-- (Its side chats working count as its subagents do, as its
 			-- lanes' badge counts them: screens/chat/lanes.)
 			subagents = (c.running_subagents or 0) + (c.working_side_chats or 0),
@@ -1656,6 +1706,15 @@ M.Sidebar = ui.component(function(props: Props): Node
 		here = function(): string?
 			local _, here = devices()
 			return here
+		end :: any,
+		here_id = function(): string?
+			local id = sessions.here:get()
+			for _, d in sessions.devices:get() do
+				if d.here then
+					return d.id
+				end
+			end
+			return id
 		end :: any,
 		user = user,
 		top = props.top,

@@ -470,6 +470,13 @@
       "show_more": "再显示 {n} 项",
       "child_of": "子会话，属于 {title}",
       "fold_children": "折叠子会话",
+      "n_done": "{n} 已完成",
+      "count": {
+        "waits": "{n} 个在等你",
+        "failed": "{n} 个失败",
+        "done": "{n} 个已完成,未查看",
+        "woke": "{n} 个已唤醒"
+      },
       "open_children": "显示子会话",
       "new_section": "新建分区",
       "settings": "设置",
@@ -498,7 +505,8 @@
         "projects_first": "项目优先",
         "empty_projects": "空项目",
         "activity": "动态",
-        "activity_settings": "动态设置…"
+        "activity_settings": "动态设置…",
+        "projects": "项目视图"
       },
       "empty": "暂无会话",
       "resize": "调整侧边栏大小",
