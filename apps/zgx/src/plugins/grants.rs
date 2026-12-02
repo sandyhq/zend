@@ -61,8 +61,14 @@ pub const SHARED_READ: &[(&str, Option<&str>)] = &[
 /// What plugins may change of the app's own shared state, and the grant
 /// each needs: the sidebar's filter (`{ statuses, by }`, the shell's), for
 /// a plugin allowed "ui.change" on the sidebar or its rows (it's one virtual
-/// list, so the shell filters its sessions by this instead).
-pub const SHARED_WRITE: &[(&str, &str)] = &[("sidebar.filter", "zend.sidebar.filter")];
+/// list, so the shell filters its sessions by this instead); the height a
+/// strip over the composer takes, for a plugin allowed "ui.add".
+pub const SHARED_WRITE: &[(&str, &str)] = &[
+    ("sidebar.filter", "zend.sidebar.filter"),
+    // The height of what a plugin draws in the slot "zend.composer.above":
+    // the chat keeps its transcript clear of it (screens/chat/dock `room`).
+    ("zend.composer.above_h", "zend.ui.add"),
+];
 
 /// The selectors a "ui.change" plugin names to be allowed the sidebar's
 /// filter.
