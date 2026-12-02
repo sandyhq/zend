@@ -2,6 +2,8 @@
 
 How to run a second Zend beside the installed one, to try a change for real without touching the person's Zend, their window or their data. Worked out during the plugin dev loop (November 2026, Linux, Wayland); the same recipe ran for every live check since.
 
+To drive one through a scripted flow with a picture per step, use [scripts/e2e/run.sh](../../scripts/e2e/README.md): it sets everything below up on the build server.
+
 ## What it is
 An engine of its own (own data folder, own port) and, when you need the interface, a window of its own that is drawn but never shown. The installed Zend keeps running and is not asked anything.
 

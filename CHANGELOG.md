@@ -2,6 +2,11 @@
 
 Changes of this fork (sandyhq/zend), newest first. Upstream changes are in the git history.
 
+## 2026-12-02
+
+### Added
+- e2e flows with pictures (plan `.work/goal.md` P12): `scripts/e2e/run.sh <flow>` runs a stand-in Zend on the build server's host. Its window is drawn on a private Xvfb display and never shown. It is seeded with a project, a local Pi chat on a mock model and the flow's plugins, and driven through `zgx inspect`. Each step writes `target/e2e/<flow>/NN-<step>.png` and an index of assertions, and the run exits non-zero naming each failed assertion. `E2E_TEMPLATE` runs it with a template. The flows are `new-chat` (control) and `improve-prompt`. A UI change reaches the owner only with its pictures (AGENTS.md, `scripts/e2e/README.md`).
+
 ## 2026-12-01
 
 ### Added

@@ -156,16 +156,18 @@ async function runFlow(name) {
       if (r.status !== 0) setup(`${method}: ${(r.stderr || r.stdout).trim()}`);
       return JSON.parse(r.stdout);
     };
-    rpc('AddRepo', {path: dirs.project});
+    const repo = rpc('AddRepo', {path: dirs.project});
+    console.log(`project: ${JSON.stringify(repo).slice(0, 300)}`);
     let chat = null;
     if (flow.chat !== false) {
       const mcp = mcpClient({PATH: engineEnv.PATH, HOME: dirs.home, ZEND_DATA_DIR: dirs.data, ZEND_IPC_PORT: String(port)});
       try {
         await mcp.init();
+        console.log(`projects: ${JSON.stringify(await mcp.tool('list_projects', {})).slice(0, 600)}`);
         let created;
         for (let attempt = 1; ; attempt++) {
           try {
-            created = await mcp.tool('create_chat', {harness: 'pi', model: 'mock/mock-model', kind: 'chat', project: dirs.project,
+            created = await mcp.tool('create_chat', {harness: 'pi', model: 'mock/mock-model', kind: 'chat', project: repo.id ?? dirs.project,
               title: 'E2E chat', prompt: 'Say hello, then list two facts about the parser.', wait: true, timeout_secs: 120});
             break;
           } catch (e) {
