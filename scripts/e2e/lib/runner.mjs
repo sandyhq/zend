@@ -210,7 +210,15 @@ async function runFlow(name) {
     if (app.exitCode !== null) setup(`the window exited (${app.exitCode}); app.log has why`);
 
     const inspect = makeInspect(app.pid, {...base, HOME: dirs.apphome});
-    await until('the window\'s first view', () => inspect.ok('find', '#shell-sidebar'), 90000, 500);
+    try {
+      await until('the window\'s first view', () => inspect.ok('find', '#shell-sidebar'), 90000, 500);
+    } catch (e) {
+      // What it shows instead, for whoever reads the logs.
+      const tree = inspect.run('tree', '--depth', '8');
+      writeFileSync(join(out, 'logs', 'first-view.tree.txt'), tree.text ?? tree.error ?? JSON.stringify(tree));
+      inspect.run('snapshot', inspect.rootTarget(), '--out', join(out, '00-first-view.png'));
+      throw e;
+    }
 
     // The flow.
     let n = 0;

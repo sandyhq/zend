@@ -59,7 +59,7 @@ if [ "${E2E_SKIP_BUILD:-0}" != 1 ] || [ ! -x "$bin/zend-zgx" ]; then
   # The window dlopens libxkbcommon-x11 (winit on X11); the host may lack it. Use the container's copy
   # of each library only where the host has none (it keeps its own libxkbcommon and libxcb).
   for l in "$bin"/libs/*; do
-    /sbin/ldconfig -p | grep -q " $(basename "$l") " || { mkdir -p "$bin/lib"; cp "$l" "$bin/lib/"; }
+    /sbin/ldconfig -p | grep -q "[[:space:]]$(basename "$l")[[:space:]]" || { mkdir -p "$bin/lib"; cp "$l" "$bin/lib/"; }
   done
   git -C "$root" rev-parse HEAD >"$bin/.built-from" 2>/dev/null || true
 fi
