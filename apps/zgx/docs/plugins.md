@@ -318,6 +318,8 @@ end, function(err: any)
 end)
 ~~~
 
+A node in `zend.composer.above` sits over the transcript's end, and the composer's dock doesn't count it: write its height (an `on_resize` on its root) to `ui.shared("zend.composer.above_h", 0)` (granted with `zend.ui.add`) and the chat keeps the transcript clear of it; set it back to 0 as the node goes. Give it a solid `bg` (`$zend.menu.solid`), not a translucent token.
+
 `apps/zgx/plugins-dev/improve-prompt` is this, whole: a "Improve prompt" row in the Functions panel (an intent-mode template's slot, so it shows only where a template offers one) for local Pi chats, disabled with the refusal's words when `available` refuses, and the strip above the composer. It isn't built in: copy it with the SDK into the plugins folder, sign it and allow it in Settings → Plugins.
 
 ## Programs and a database
