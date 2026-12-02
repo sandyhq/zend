@@ -28,6 +28,14 @@ async function settled(t, target) {
     prev = now;
   }
 }
+// What the composer's field draws once its lines are laid out (a line just
+// made shows hidden for a frame or so): `want` as soon as it draws it, else
+// what it draws after 5 seconds.
+async function holds(t, want) {
+  let now = t.drawn(FIELD);
+  for (let i = 0; i < 25 && now !== want; i++) { await t.sleep(200); now = t.drawn(FIELD); }
+  return now;
+}
 // The drafts the mock model was asked to rewrite (what stands between
 // <draft> and </draft> in a request).
 function asked(t) {
@@ -80,7 +88,7 @@ export async function run(t) {
   t.check('the composer has a text field', t.wait(FIELD, 10000));
   t.type(FIELD, DRAFT);
   t.wait(FIELD, 5000, '--text', DRAFT);
-  const typed = t.drawn(FIELD);
+  const typed = await holds(t, DRAFT);
   t.check('the composer holds the whole draft', typed === DRAFT, `holds ${JSON.stringify(typed)}`);
   await settled(t, LAST);
   // Where the transcript ends before any strip: the strip must move it.
@@ -176,7 +184,7 @@ export async function run(t) {
   if (!t.check('the Accept button is there', t.exists('#improve-accept'))) { t.shoot(); return; }
   t.click('#improve-accept');
   t.wait(FIELD, 10000, '--text', IMPROVED.split('\n')[0]);
-  const now = t.drawn(FIELD);
+  const now = await holds(t, IMPROVED);
   t.check('the composer holds the whole improved text', now === IMPROVED, `holds ${JSON.stringify(now)}`);
   t.check('the strip says the draft was replaced', t.wait('#improve-accepted', 5000));
   const accepted = t.check('the Undo button is offered', t.wait('#improve-undo', 5000));
@@ -192,7 +200,7 @@ export async function run(t) {
   t.step('undone');
   t.click('#improve-undo');
   t.wait(FIELD, 10000, '--text', DRAFT);
-  const back = t.drawn(FIELD);
+  const back = await holds(t, DRAFT);
   t.check('Undo puts the whole original draft back', back === DRAFT, `holds ${JSON.stringify(back)}`);
   t.check('the strip goes with Undo', t.wait('#improve-strip', 5000, '--gone'));
   await settled(t, LAST);
@@ -214,7 +222,7 @@ export async function run(t) {
   if (!t.check('the Discard button is there', t.exists('#improve-discard'))) { t.shoot(); return; }
   t.click('#improve-discard');
   t.check('the strip goes with Discard', t.wait('#improve-strip', 5000, '--gone'));
-  const kept = t.drawn(FIELD);
+  const kept = await holds(t, DRAFT);
   t.check('Discard leaves the whole draft as it was', kept === DRAFT, `holds ${JSON.stringify(kept)}`);
   await settled(t, LAST);
   const after = lastLine(t);

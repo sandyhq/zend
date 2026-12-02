@@ -276,6 +276,9 @@ async function runFlow(name) {
         open = l.indent;
         const part = file.replace(/\.png$/, `.${l.id.slice(1)}.png`);
         const r = inspect.run('snapshot', l.id, '--out', part);
+        // One that closed between the tree and its picture (a tooltip fading)
+        // isn't in the window's picture either.
+        if (!r.ok && /doesn't show/.test(r.error ?? '')) { t.note(`popover ${l.id} ${l.what} closed before its picture`); continue; }
         if (!r.ok || !existsSync(part)) { t.check(`a picture of the popover ${l.id}`, false, r.error ?? r.text); continue; }
         try { out = over(out, decode(part), (l.x - top.x) * scale, (l.y - top.y) * scale); drawn.push(`${l.id} ${l.what} ${l.x},${l.y} ${l.w}x${l.h}`); }
         catch (e) { t.check(`a picture of the popover ${l.id}`, false, e.message); }
