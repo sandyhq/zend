@@ -421,6 +421,19 @@ function makeInspect(pid, env) {
       const line = (r.text ?? '').split('\n').find(l => l.startsWith(`${key}: `));
       return line ? line.slice(key.length + 2) : null;
     },
+    /** What a field draws, whole: its text nodes' texts (each whole, up to
+     *  400 characters), top to bottom, one line each. (Its `value` is
+     *  clipped at 200 characters, its line breaks shown as ⏎.) */
+    drawn(target) {
+      const r = run('tree', target, '--all', '--budget', '100000');
+      if (!r.ok) return null;
+      const LINE = /^\s*(@\d+) "(?:.*)" (-?\d+(?:\.\d+)?),(-?\d+(?:\.\d+)?) (\d+(?:\.\d+)?)x(\d+(?:\.\d+)?)$/;
+      const lines = (r.text ?? '').split('\n').map(l => l.match(LINE)).filter(Boolean)
+        .map(m => ({id: m[1], y: +m[3], x: +m[2]}))
+        .sort((a, b) => a.y - b.y || a.x - b.x)
+        .map(l => ((run('node', l.id).text ?? '').match(/^text: (.*)$/m) ?? [])[1] ?? '');
+      return lines.join('\n');
+    },
     /** The text node that draws `words` inside `target` (not `target`
      *  itself, whose name may say them without drawing them), shown, as
      *  {id, text, box}, or null. */

@@ -80,7 +80,7 @@ export async function run(t) {
   t.check('the composer has a text field', t.wait(FIELD, 10000));
   t.type(FIELD, DRAFT);
   t.wait(FIELD, 5000, '--text', DRAFT);
-  const typed = t.field(FIELD, 'value');
+  const typed = t.drawn(FIELD);
   t.check('the composer holds the whole draft', typed === DRAFT, `holds ${JSON.stringify(typed)}`);
   await settled(t, LAST);
   // Where the transcript ends before any strip: the strip must move it.
@@ -176,7 +176,7 @@ export async function run(t) {
   if (!t.check('the Accept button is there', t.exists('#improve-accept'))) { t.shoot(); return; }
   t.click('#improve-accept');
   t.wait(FIELD, 10000, '--text', IMPROVED.split('\n')[0]);
-  const now = t.field(FIELD, 'value');
+  const now = t.drawn(FIELD);
   t.check('the composer holds the whole improved text', now === IMPROVED, `holds ${JSON.stringify(now)}`);
   t.check('the strip says the draft was replaced', t.wait('#improve-accepted', 5000));
   const accepted = t.check('the Undo button is offered', t.wait('#improve-undo', 5000));
@@ -192,7 +192,7 @@ export async function run(t) {
   t.step('undone');
   t.click('#improve-undo');
   t.wait(FIELD, 10000, '--text', DRAFT);
-  const back = t.field(FIELD, 'value');
+  const back = t.drawn(FIELD);
   t.check('Undo puts the whole original draft back', back === DRAFT, `holds ${JSON.stringify(back)}`);
   t.check('the strip goes with Undo', t.wait('#improve-strip', 5000, '--gone'));
   await settled(t, LAST);
@@ -214,7 +214,7 @@ export async function run(t) {
   if (!t.check('the Discard button is there', t.exists('#improve-discard'))) { t.shoot(); return; }
   t.click('#improve-discard');
   t.check('the strip goes with Discard', t.wait('#improve-strip', 5000, '--gone'));
-  const kept = t.field(FIELD, 'value');
+  const kept = t.drawn(FIELD);
   t.check('Discard leaves the whole draft as it was', kept === DRAFT, `holds ${JSON.stringify(kept)}`);
   await settled(t, LAST);
   const after = lastLine(t);
