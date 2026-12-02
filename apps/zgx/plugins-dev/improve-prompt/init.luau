@@ -135,7 +135,11 @@ end
 
 -- A text in a box of its own that scrolls past 160 px: all of it can be
 -- read before Accept.
+local CAP = 160
 local function body(label: string, id: string, key: string): Node
+	-- Its text's own height (a scroll box is otherwise as tall as its cap),
+	-- up to the cap.
+	local tall = ui.state("tall_" .. key, 0)
 	return ui.column {
 		w_full = true,
 		gap = "$space.1",
@@ -143,7 +147,9 @@ local function body(label: string, id: string, key: string): Node
 		ui.scroll {
 			id = id .. "-scroll",
 			w_full = true,
-			max_h = 160,
+			h = function(): number
+				return math.max(1, math.min(tall:get(), CAP))
+			end,
 			overscroll = "contain",
 			fade = { 8, 8 },
 			fade_overflow = true,
@@ -151,6 +157,11 @@ local function body(label: string, id: string, key: string): Node
 				id = id .. "-body",
 				w_full = true,
 				shrink = 0,
+				on_resize = function(size: { w: number, h: number })
+					if math.abs(tall:peek() - size.h) >= 1 then
+						tall:set(size.h)
+					end
+				end,
 				ui.text {
 					id = id,
 					field(key),

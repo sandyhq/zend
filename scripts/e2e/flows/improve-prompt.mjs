@@ -5,7 +5,7 @@
 // of drawing over the transcript, be opaque, show its buttons' labels, and
 // keep Original and Improved apart.
 import {IMPROVED, LAST_LINE} from '../lib/provider.mjs';
-import {ink, opacity} from '../lib/png.mjs';
+import {crop, ink, opacity} from '../lib/png.mjs';
 
 export const plugins = ['apps/zgx/plugins-dev/improve-prompt'];
 
@@ -65,7 +65,7 @@ export async function run(t) {
   t.step('strip done');
   const done = t.wait('#improve-original', 90000);
   t.check('the strip shows Original and Improved', done);
-  t.shoot();
+  const window = t.shoot();
   if (!done) return;
   const strip = t.box('#improve-strip');
   const dock = t.box('#chat-composer-dock');
@@ -85,7 +85,11 @@ export async function run(t) {
     o ? `least alpha ${o.min}, ${(o.opaque * 100).toFixed(1)}% fully opaque` : 'no picture');
   for (const [id, label] of [['#improve-accept', 'Accept'], ['#improve-discard', 'Discard']]) {
     const b = t.box(id);
-    const pic = b && b.w > 0 && b.h > 0 ? t.shoot(id, label.toLowerCase()) : null;
+    // (Measured on the window's picture, cut to the button's box: a node
+    // drawn alone loses a translucent fill, and with it the ground its label
+    // stands out from.)
+    if (b && b.w > 0 && b.h > 0) t.shoot(id, label.toLowerCase());
+    const pic = b && b.w > 0 && b.h > 0 && window ? crop(window, b) : null;
     const share = pic ? ink(pic) : 0;
     t.check(`the ${label} button shows its label`, pic && share >= 0.02,
       `box ${fmt(b)}, ink ${(share * 100).toFixed(1)}% of its pixels`);
@@ -103,5 +107,20 @@ export async function run(t) {
   t.click('#improve-accept');
   t.check('the composer holds the improved text', t.wait(FIELD, 10000, '--text', IMPROVED.split('\n')[0]));
   t.check('the strip says the draft was replaced', t.wait('#improve-accepted', 5000));
-  t.shoot();
+  const accepted = t.check('the Undo button is offered', t.wait('#improve-undo', 5000));
+  const shot = t.shoot();
+  const undo = accepted ? t.box('#improve-undo') : null;
+  const undoPic = undo && undo.w > 0 && undo.h > 0 && shot ? crop(shot, undo) : null;
+  if (accepted) {
+    t.check('the Undo button shows its label', undoPic && ink(undoPic) >= 0.02,
+      `box ${fmt(undo)}, ink ${undoPic ? (ink(undoPic) * 100).toFixed(1) : 0}% of its pixels`);
+    t.check('the transcript still ends above the strip', (() => {
+      const s = t.box('#improve-accepted'), l = t.box(JSON.stringify(LAST_LINE));
+      return s && l && l.y + l.h <= s.y + 0.5;
+    })());
+    t.click('#improve-undo');
+    t.check('Undo puts the original draft back', t.wait(FIELD, 10000, '--text', DRAFT));
+    t.step('undone');
+    t.shoot();
+  }
 }
