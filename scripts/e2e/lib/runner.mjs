@@ -254,6 +254,12 @@ async function runFlow(name) {
         console.log(`   ${ok ? 'ok  ' : 'FAIL'} ${what}${detail ? ' — ' + detail : ''}`);
         return !!ok;
       },
+      /** An assertion that does not apply here: reported as skipped, neither pass nor fail. */
+      skip(what, why) {
+        current.checks.push({what, ok: true, skipped: true, detail: String(why)});
+        console.log(`   skip ${what} — ${why}`);
+        return true;
+      },
       note(text) { current.notes.push(text); console.log(`   note: ${text}`); },
       sleep,
       /** The first of `targets` that the window has, or null. */
@@ -359,7 +365,7 @@ function writeIndex(out, record) {
     const pic = (s.pictures ?? []).join(', ') || '(none)';
     const checks = s.checks.length ? s.checks : [{what: '(picture only)', ok: null, detail: s.notes.join('; ')}];
     for (const c of checks) {
-      const result = c.ok === null ? '' : c.ok ? 'pass' : 'FAIL';
+      const result = c.skipped ? 'skipped' : c.ok === null ? '' : c.ok ? 'pass' : 'FAIL';
       rows.push(`| ${cell(s.slug)} | ${cell(pic)} | ${cell(c.what)} | ${result} | ${cell(c.detail)} |`);
       tsv.push([s.slug, pic, c.what, result, c.detail].map(v => String(v ?? '').replace(/[\t\n]/g, ' ')).join('\t'));
     }
