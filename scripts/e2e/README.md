@@ -10,7 +10,7 @@ CHECKOUT=<name> infra/dev/on-server.sh --host env E2E_TEMPLATE=$HOME/zend-build/
 It runs on the build server's host. The build runs in the container (`infra/dev/run.sh`); Xvfb, Mesa's software Vulkan (lavapipe) and node 22+ for Pi are on the host. Commit first: only HEAD travels. Then copy the pictures back and look at each one:
 
 ```sh
-ssh AI 'tar -C ~/zend-build/checkouts/<name>/target -cf - e2e --exclude=e2e/bin' | tar -C target -xf -
+ssh AI 'tar -C ~/zend-build/checkouts/<name>/target -cf - e2e' | tar -C target -xf -
 ```
 
 ## What a run makes
@@ -33,7 +33,7 @@ A picture of a node is drawn alone (`Ui::draw`: Linux can't read the window's la
 - The model is `mock/mock-model` ([lib/provider.mjs](lib/provider.mjs)), offline and free. An Improve prompt request (`<draft>`) gets `IMPROVED`; any other request gets "Mock reply N".
 - The flow's `plugins` are copied into the data folder as own plugins and allowed what they ask. A plugin preview arranges its copy the same way. Nothing is signed: the engine treats an own plugin as yours.
 - `E2E_TEMPLATE=<dir>` copies that template into the data folder and makes it active. It runs as a preview, as an agent's `use_template` would.
-- `E2E_SKIP_BUILD=1` reuses `target/e2e/bin`. `E2E_KEEP=1` keeps the scratch folder.
+- The build and Pi are kept in `~/.cache/zend-e2e/<checkout folder>` (`E2E_CACHE`), outside the checkout, which the server's runner cleans before each run (so copy the pictures back before the next run). `E2E_SKIP_BUILD=1` reuses that build. `E2E_KEEP=1` keeps the scratch folder.
 
 ## Adding a flow
 

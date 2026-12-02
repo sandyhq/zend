@@ -17,7 +17,9 @@
 #
 #   E2E_TEMPLATE=<dir>   run the window with this template (copied into the
 #                        data folder and made active; it runs as a preview)
-#   E2E_SKIP_BUILD=1     reuse target/e2e/bin (a repeat run on the same sources)
+#   E2E_SKIP_BUILD=1     reuse the last build (a repeat run on the same sources)
+#   E2E_CACHE=<dir>      where the build and Pi are kept
+#                        (default ~/.cache/zend-e2e/<checkout folder>)
 #   E2E_KEEP=1           keep the scratch folder (data, home) for a look
 #
 # Runs on the build server's host, which has docker (the build), Xvfb,
@@ -27,7 +29,9 @@
 set -euo pipefail
 
 root=$(cd "$(dirname "$0")/../.." && pwd)
-bin="$root/target/e2e/bin"
+# Binaries and Pi live outside the checkout: the server's runner cleans it (git clean) before each run.
+cache="${E2E_CACHE:-${XDG_CACHE_HOME:-$HOME/.cache}/zend-e2e/$(basename "$root")}"
+bin="$cache/bin"
 pi_version=1.7.0
 [ $# -gt 0 ] || { echo "usage: scripts/e2e/run.sh <flow> [<flow>...]" >&2; ls "$root/scripts/e2e/flows" >&2; exit 2; }
 
@@ -38,7 +42,7 @@ node -e 'process.exit(+process.versions.node.split(".")[0] >= 22 ? 0 : 1)' || { 
 
 if [ "${E2E_SKIP_BUILD:-0}" != 1 ] || [ ! -x "$bin/zend-zgx" ]; then
   echo "== building the engine, rpc_call, the window and the zgx CLI (debug)"
-  mkdir -p "$bin"
+  mkdir -p "$bin" "$root/target/e2e/bin"
   NIGHTLY=0 KACHE_PRESERVE_INCREMENTAL=0 "$root/infra/dev/run.sh" bash -c '
     set -e
     export CARGO_TERM_COLOR=never NO_COLOR=1 LUAU_CXXFLAGS=-DNDEBUG
@@ -48,12 +52,14 @@ if [ "${E2E_SKIP_BUILD:-0}" != 1 ] || [ ! -x "$bin/zend-zgx" ]; then
     zgx=$(infra/dev/zgx.sh --install-only)
     cp /opt/target/e2e/debug/zend-engine /opt/target/e2e/debug/examples/rpc_call /opt/target/e2e-zgx/debug/zend-zgx "$zgx" /src/target/e2e/bin/
   ' >&2 || { echo "setup: the build failed" >&2; exit 2; }
+  cp "$root/target/e2e/bin/"* "$bin/" && rm -rf "$root/target/e2e/bin"
+  git -C "$root" rev-parse HEAD >"$bin/.built-from" 2>/dev/null || true
 fi
 for b in zend-engine rpc_call zend-zgx zgx; do [ -x "$bin/$b" ] || { echo "setup: no $bin/$b" >&2; exit 2; }; done
-echo "built from $(git -C "$root" rev-parse --short HEAD 2>/dev/null || echo '?')"
+echo "built from $(cat "$bin/.built-from" 2>/dev/null || echo '?'), sources at $(git -C "$root" rev-parse HEAD 2>/dev/null || echo '?')"
 
 # Pi, as scripts/check/pi-tool-block.sh installs it (shared folder).
-pi_dir="$root/target/pi-check/$pi_version"
+pi_dir="$cache/pi/$pi_version"
 if [ ! -e "$pi_dir/.installed" ]; then
   rm -rf "$pi_dir" && mkdir -p "$pi_dir"
   printf '{"name":"pi-check","private":true}\n' >"$pi_dir/package.json"

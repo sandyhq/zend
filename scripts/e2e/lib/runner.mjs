@@ -10,6 +10,7 @@
 // 2 when the stand-in couldn't be set up.
 import {spawn, spawnSync} from 'node:child_process';
 import {appendFileSync, copyFileSync, cpSync, existsSync, mkdirSync, mkdtempSync, openSync, readFileSync, rmSync, writeFileSync} from 'node:fs';
+import {randomUUID} from 'node:crypto';
 import {createServer} from 'node:net';
 import {tmpdir} from 'node:os';
 import {basename, dirname, join, resolve} from 'node:path';
@@ -154,20 +155,25 @@ async function runFlow(name) {
     const rpc = (method, params) => {
       const r = spawnSync(join(BIN, 'rpc_call'), [String(port), dirs.data, method, JSON.stringify(params)], {encoding: 'utf8', timeout: 60000});
       if (r.status !== 0) setup(`${method}: ${(r.stderr || r.stdout).trim()}`);
-      return JSON.parse(r.stdout);
+      try { return JSON.parse(r.stdout); } catch { return r.stdout.trim(); }
     };
-    const repo = rpc('AddRepo', {path: dirs.project});
-    console.log(`project: ${JSON.stringify(repo).slice(0, 300)}`);
     let chat = null;
     if (flow.chat !== false) {
       const mcp = mcpClient({PATH: engineEnv.PATH, HOME: dirs.home, ZEND_DATA_DIR: dirs.data, ZEND_IPC_PORT: String(port)});
       try {
         await mcp.init();
-        console.log(`projects: ${JSON.stringify(await mcp.tool('list_projects', {})).slice(0, 600)}`);
+        // A project is a space on this device, as the window's folder picker makes it.
+        const devices = (await mcp.tool('list_devices', {})).devices ?? [];
+        const device = devices.find((d) => d.local)?.id;
+        if (!device) setup(`no local device in ${JSON.stringify(devices).slice(0, 300)}`);
+        const spaceId = randomUUID();
+        rpc('Mutate', {op: 'createSpace', spaceId, deviceId: device, path: dirs.project, name: 'project', gitDetected: true});
+        await until('the project to list', async () =>
+          ((await mcp.tool('list_projects', {})).projects ?? []).some((p) => p.id === spaceId), 15000, 300);
         let created;
         for (let attempt = 1; ; attempt++) {
           try {
-            created = await mcp.tool('create_chat', {harness: 'pi', model: 'mock/mock-model', kind: 'chat', project: repo.id ?? dirs.project,
+            created = await mcp.tool('create_chat', {harness: 'pi', model: 'mock/mock-model', kind: 'chat', project: spaceId,
               title: 'E2E chat', prompt: 'Say hello, then list two facts about the parser.', wait: true, timeout_secs: 120});
             break;
           } catch (e) {
