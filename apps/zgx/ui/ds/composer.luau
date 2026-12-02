@@ -1818,6 +1818,7 @@ return ui.component(function(props: Props): Node
 	end
 
 	local surface = ui.div {
+		id = "composer-pill",
 		ref = pill,
 		on_resize = measure(pill_w, "w"),
 		relative = true,
